@@ -7,7 +7,7 @@ import { TiltSensor } from "./level";
 import { load, save, type Settings } from "./settings";
 import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
-import { polyhedra, MAX_FACES } from "./polyhedra";
+import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
 import { WireInput, rotateAbout, rotateByVec, type Pad } from "./wires";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -58,7 +58,7 @@ let renderer: Renderer;
 try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz", "uBallPat", "uWallPat", "uField", "uFieldN",
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
-    "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor"]); }
+    "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -272,13 +272,15 @@ $<HTMLInputElement>("skyTime").addEventListener("input", e => {
 $("bSkyNow").onclick = () => { P.skyMode = "now"; skyDirty = true; sync(); saveAll(); };
 
 // ---------- 多面体 ----------
-// 面の平面をテクスチャで渡す（1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
+// 面の平面をテクスチャで渡す（1 行目 (法線, 距離)、2 行目 (辺の数, 内側に必要な辺の数, 色番号, 0)、
+// 3 行目から凸でない多面体の多角形の辺 (内向きの法線, 距離)）
 const POLYS = polyhedra();
 $<HTMLSelectElement>("polyKind").innerHTML = POLYS.map((p, i) =>
-  (i === 0 ? `<optgroup label="正多面体">` : i === 5 ? `</optgroup><optgroup label="半正多面体">` : "") +
+  (i === 0 || POLYS[i - 1].group !== p.group ? `${i ? "</optgroup>" : ""}<optgroup label="${p.group}">` : "") +
   `<option value="${i}">${p.name}</option>`).join("") + "</optgroup>";
 let polyTex: WebGLTexture | null = null;
 let polyTexKind = -1;
+const POLY_ROWS = 2 + MAX_EDGES;
 function updatePolyTexture(gl: WebGL2RenderingContext): number {
   const k = Math.max(0, Math.min(POLYS.length - 1, P.polyKind));
   const faces = POLYS[k].faces;
@@ -291,13 +293,15 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
   gl.activeTexture(gl.TEXTURE3);
   gl.bindTexture(gl.TEXTURE_2D, polyTex);
   if (polyTexKind !== k) {
-    const a = new Float32Array(MAX_FACES * 2 * 4);
+    const a = new Float32Array(MAX_FACES * POLY_ROWS * 4);
+    const at = (row: number, i: number) => (row * MAX_FACES + i) * 4;
     faces.forEach((f, i) => {
-      a.set([f.n[0], f.n[1], f.n[2], f.d], i * 4);
-      a[(MAX_FACES + i) * 4] = f.sides;
+      a.set([f.n[0], f.n[1], f.n[2], f.d], at(0, i));
+      a.set([f.sides, f.need ?? f.sides, f.color ?? 0, 0], at(1, i));
+      (f.edges ?? []).forEach((e, k) => a.set([e.e[0], e.e[1], e.e[2], e.c], at(2 + k, i)));
     });
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_FACES, 2, 0, gl.RGBA, gl.FLOAT, a);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_FACES, POLY_ROWS, 0, gl.RGBA, gl.FLOAT, a);
     polyTexKind = k;
   }
   gl.activeTexture(gl.TEXTURE0);
@@ -597,6 +601,7 @@ function frame(now: number) {
       gl.uniform1i(u.uPoly, 3);
       gl.uniform1f(u.uPolyAlpha, P.polyAlpha);
       gl.uniform1i(u.uPolyColor, P.polyColor);
+      gl.uniform1i(u.uPolyGen, POLYS[Math.max(0, Math.min(POLYS.length - 1, P.polyKind))].general ? 1 : 0);
     }
     if (field) {
       gl.activeTexture(gl.TEXTURE1);

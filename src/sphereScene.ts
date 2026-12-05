@@ -23,7 +23,9 @@ uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無�
 // 多面体：面の平面（外接球の半径 1 の多面体の座標。1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
 uniform highp sampler2D uPoly; uniform int uPolyN;
 uniform float uPolyAlpha;            // 面の不透明度（0 で辺だけ、1 で不透明）
-uniform int uPolyColor;              // 0 面の形で塗り分け、1 単色
+uniform int uPolyColor;              // 0 塗り分け（凸は面の形、星型は向かい合う面の組、複合は成分）、1 単色
+uniform bool uPolyGen;               // 凸でない多面体（面の多角形を1枚ずつ交差させ、手前から重ねる）。
+                                     // 2 行目 (辺の数, 内側に必要な辺の数, 色番号, 0)、3 行目から (辺の内向き法線, 距離)
 // 天球モード（方向はすべて地平座標 ENU：x 東、y 北、z 天頂。uBx/uBy/uBz がその各軸の端末座標）
 uniform vec3 uBodyDir[7]; uniform vec3 uBodyCol[7]; uniform float uBodySize[7];
 uniform vec3 uAspA[21]; uniform vec3 uAspB[21]; uniform vec4 uAspC[21]; uniform int uAspN;
@@ -137,7 +139,21 @@ float polyEdgeDist(vec3 p, int fi){
 
 vec3 polyColor(int fi){
   if (uPolyColor == 1) return vec3(0.93, 0.91, 0.87);
-  float n = texelFetch(uPoly, ivec2(fi, 1), 0).x;
+  vec4 info = texelFetch(uPoly, ivec2(fi, 1), 0);
+  if (uPolyGen) {
+    int c = int(info.z + 0.5);
+    if (c == 0) return vec3(0.86, 0.36, 0.30);
+    if (c == 1) return vec3(0.30, 0.50, 0.82);
+    if (c == 2) return vec3(0.95, 0.78, 0.30);
+    if (c == 3) return vec3(0.40, 0.72, 0.46);
+    if (c == 4) return vec3(0.62, 0.46, 0.78);
+    if (c == 5) return vec3(0.30, 0.72, 0.76);
+    if (c == 6) return vec3(0.95, 0.55, 0.25);
+    if (c == 7) return vec3(0.90, 0.55, 0.70);
+    if (c == 8) return vec3(0.65, 0.80, 0.35);
+    return vec3(0.55, 0.60, 0.68);
+  }
+  float n = info.x;
   if (n < 3.5) return vec3(0.86, 0.36, 0.30);   // 三角形
   if (n < 4.5) return vec3(0.30, 0.50, 0.82);   // 四角形
   if (n < 5.5) return vec3(0.95, 0.78, 0.30);   // 五角形
@@ -146,12 +162,82 @@ vec3 polyColor(int fi){
   return vec3(0.30, 0.72, 0.76);                // 十角形
 }
 
+// ---- 凸でない多面体（星型・複合） ----
+// 面 fi の平面上の点 p が多角形のどれだけ内側か（多角形の座標、正なら内側）。edgeD には辺までの距離
+float faceInside(vec3 p, int fi, out float edgeD){
+  vec4 info = texelFetch(uPoly, ivec2(fi, 1), 0);
+  int k = int(info.x + 0.5), need = int(info.y + 0.5);
+  float v[5];
+  edgeD = 1e9;
+  for (int e = 0; e < 5; e++) {
+    if (e >= k) { v[e] = -1e9; continue; }
+    vec4 E = texelFetch(uPoly, ivec2(fi, 2 + e), 0);
+    v[e] = dot(E.xyz, p) - E.w;
+    edgeD = min(edgeD, abs(v[e]));
+  }
+  // need 番目に大きい値（need 本の辺の内側にあれば正）
+  for (int i = 0; i < 5; i++) for (int j = 0; j < 4; j++) {
+    if (v[j] < v[j + 1]) { float t = v[j]; v[j] = v[j + 1]; v[j + 1] = t; }
+  }
+  return v[need - 1];
+}
+// 光線 q + t d が tMin より先で最初に当たる面（なければ −1）
+int polyNext(vec3 q, vec3 d, float tMin, out float tHit, out float edgeD){
+  tHit = 1e9; int best = -1; edgeD = 1e9;
+  for (int i = 0; i < uPolyN; i++) {
+    vec4 p = polyFace(i);
+    float dn = dot(p.xyz, d);
+    if (abs(dn) < 1e-7) continue;
+    float t = (p.w - dot(p.xyz, q)) / dn;
+    if (t <= tMin || t >= tHit) continue;
+    float ed;
+    if (faceInside(q + d * t, i, ed) < 0.0) continue;
+    tHit = t; best = i; edgeD = ed;
+  }
+  return best;
+}
+// 面 fi の上の点 p から、ほかの面と交わる線までの距離（面どうしが貫き合う所の線）
+float polyCrease(vec3 p, int fi){
+  vec3 ni = polyFace(fi).xyz;
+  float m = 1e9;
+  for (int j = 0; j < uPolyN; j++) {
+    if (j == fi) continue;
+    vec4 q = polyFace(j);
+    float c = dot(ni, q.xyz), s2 = 1.0 - c * c;
+    if (s2 < 1e-6) continue;
+    float dist = q.w - dot(q.xyz, p);
+    float dd = abs(dist) / sqrt(s2);
+    if (dd >= m) continue;
+    // 交線の上の最寄りの点（p から面 fi の中を交線へ向かった点）が面 j の多角形の中にあるときだけ
+    vec3 toward = normalize(q.xyz - ni * c) * sign(dist);
+    float ed;
+    if (faceInside(p + toward * dd, j, ed) < -1e-4) continue;
+    m = dd;
+  }
+  return m;
+}
+
 // 内壁の点 W に多面体が落とす影の濃さ（0〜1）。光線が多面体を外れた幅で縁をぼかす
 float polyShadow(vec3 W, vec3 L){
   vec3 C = vec3(0.0, 0.0, uCz);
   mat3 M = toPolyM();
+  vec3 q = M * (W - C) / uInnerR, d = M * L;
+  if (uPolyGen) {
+    // 光までの間にある面ごとに光を弱める（多角形の縁はぼかす）
+    float tr = 1.0, k = mix(0.1, 1.0, uPolyAlpha);
+    for (int i = 0; i < uPolyN; i++) {
+      vec4 p = polyFace(i);
+      float dn = dot(p.xyz, d);
+      if (abs(dn) < 1e-7) continue;
+      float t = (p.w - dot(p.xyz, q)) / dn;
+      if (t <= 0.0) continue;
+      float ed, soft = (0.25 + 0.07 * t * uInnerR) / uInnerR;
+      tr *= 1.0 - k * smoothstep(-soft, soft, faceInside(q + d * t, i, ed));
+    }
+    return 1.0 - tr;
+  }
   vec2 t; ivec2 f;
-  polyHit(M * (W - C) / uInnerR, M * L, t, f);
+  polyHit(q, d, t, f);
   if (t.y <= 0.0 || t.y > 1e8) return 0.0;
   float gap = (t.x - t.y) * uInnerR;            // 外れた幅（mm、負なら光線が多面体を通る）
   float soft = 0.25 + 0.07 * max(t.x, 0.0) * uInnerR;
@@ -397,6 +483,36 @@ vec3 skyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   return col;
 }
 
+// 凸でない多面体：光線に当たる面を手前から順にたどり、面の不透明度で重ねる。
+// 多角形の辺は太い線、ほかの面と貫き合う線は細い線で描く
+vec3 polyRenderGen(vec3 q, vec3 d, mat3 Mi, vec3 bg, vec3 L, vec3 V){
+  const vec3 EDGE = vec3(0.09, 0.09, 0.11);
+  const float EW = 0.16;
+  vec3 acc = vec3(0.0);
+  float tr = 1.0, tMin = 0.0;
+  for (int layer = 0; layer < 16; layer++) {
+    float t, ed;
+    int fi = polyNext(q, d, tMin, t, ed);
+    if (fi < 0) break;
+    vec3 p = q + d * t;
+    float dE = ed * uInnerR, dC = polyCrease(p, fi) * uInnerR;
+    float aE = fwidth(dE), aC = fwidth(dC);
+    float wE = max(EW, aE), wC = max(EW * 0.55, aC * 0.7);
+    float e = max(1.0 - smoothstep(wE - aE, wE + aE, dE), (1.0 - smoothstep(wC - aC, wC + aC, dC)) * 0.8);
+    // 凸でない立体では、外から見える面が平面の「裏」側のこともあるので、見る人の側を向けて照らす
+    vec3 n = Mi * polyFace(fi).xyz;
+    if (dot(n, V) < 0.0) n = -n;
+    vec3 c = polyColor(fi) * (0.16 + 0.84 * max(dot(n, L), 0.0));
+    float spec = pow(max(dot(n, normalize(L + V)), 0.0), 60.0) * 0.45 * (1.0 - e) * (0.3 + 0.7 * uPolyAlpha);
+    float a = max(uPolyAlpha, e);
+    acc += tr * (a * mix(c, EDGE, e) + vec3(spec));
+    tr *= 1.0 - a;
+    if (tr < 0.02) break;
+    tMin = t + 1e-4;
+  }
+  return acc + tr * bg;
+}
+
 // 多面体：奥の面（内側）→ 手前の面の順に、面の不透明度で重ねる。辺は常に不透明な線で描く
 vec3 polyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   vec3 C = vec3(0.0, 0.0, uCz);
@@ -405,6 +521,7 @@ vec3 polyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   vec3 col = W.z > uZb + 0.01 ? vec3(0.01, 0.012, 0.02) : wallShade(W, L);
   mat3 M = toPolyM(), Mi = transpose(M);
   vec3 q = M * (ro - C) / uInnerR, d = M * rd;
+  if (uPolyGen) return polyRenderGen(q, d, Mi, col, L, V);
   vec2 t; ivec2 f;
   polyHit(q, d, t, f);
   if (t.x >= t.y || t.y <= 0.0) return col;

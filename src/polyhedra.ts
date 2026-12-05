@@ -6,8 +6,19 @@
 
 type V = [number, number, number];
 
-export interface Face { n: V; d: number; sides: number }
-export interface Polyhedron { name: string; faces: Face[] }
+export interface Face {
+  n: V; d: number;        // 外向きの単位法線と原点からの距離
+  sides: number;          // 辺の数（色分けに使う）
+  // 凸でない多面体（星型・複合）だけ：面の多角形の辺（面内の内向きの単位法線 e と e·p ≥ c が内側）。
+  // 点が面の内側なのは、辺の内側になる数が need 以上のとき（凸多角形は全部、五芒星は 5 本中 4 本）
+  edges?: { e: V; c: number }[]; need?: number;
+  color?: number;         // 塗り分けの番号（複合は成分、星型は向かい合う面の組）
+}
+export type PolyGroup = "正多面体" | "半正多面体" | "星型正多面体" | "複合多面体";
+export interface Polyhedron {
+  name: string; group: PolyGroup; faces: Face[];
+  general: boolean;       // 凸でない（面の多角形を1枚ずつ光線と交差させて描く）
+}
 
 const phi = (1 + Math.sqrt(5)) / 2;
 
@@ -99,35 +110,146 @@ const dotV = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const crossV = (a: V, b: V): V => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const lenV = (a: V) => Math.hypot(a[0], a[1], a[2]);
 
-/** 頂点（どれも中心から等距離）から凸包の面を求める。隣り合う2辺が張る平面のうち、全頂点が片側にあるもの */
-function hullFaces(raw: V[]): Face[] {
-  const r = lenV(raw[0]);
+/** 頂点（どれも中心から等距離）から凸包の面を求める。隣り合う2辺が張る平面のうち、全頂点が片側にあるもの。
+ *  verts には面の頂点（順不同）を入れる */
+function hullFaces(raw: V[], unit = true): (Face & { verts: V[] })[] {
+  const r = unit ? lenV(raw[0]) : 1;
   const vs = raw.map(v => [v[0] / r, v[1] / r, v[2] / r] as V);
   let e = Infinity;
   for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) e = Math.min(e, lenV(sub(vs[i], vs[j])));
   const nb = vs.map(a => vs.map((b, j) => j).filter(j => { const l = lenV(sub(vs[j], a)); return l > 1e-9 && l < e * 1.001; }));
-  const faces: Face[] = [];
-  const eps = 1e-6;
+  const faces: (Face & { verts: V[] })[] = [];
+  const eps = 1e-6 * lenV(vs[0]);
   vs.forEach((a, i) => {
     const ns = nb[i];
     for (let p = 0; p < ns.length; p++) for (let q = p + 1; q < ns.length; q++) {
       let n = crossV(sub(vs[ns[p]], a), sub(vs[ns[q]], a));
-      const l = lenV(n); if (l < 1e-9) continue;
+      const l = lenV(n); if (l < 1e-12) continue;
       n = [n[0] / l, n[1] / l, n[2] / l];
       let d = dotV(n, a);
       if (d < 0) { n = [-n[0], -n[1], -n[2]]; d = -d; }
       if (vs.some(v => dotV(n, v) > d + eps)) continue;
       if (faces.some(f => dotV(f.n, n) > 1 - 1e-6)) continue;
-      faces.push({ n, d, sides: vs.filter(v => Math.abs(dotV(n, v) - d) < eps).length });
+      const verts = vs.filter(v => Math.abs(dotV(n, v) - d) < eps);
+      faces.push({ n, d, sides: verts.length, verts });
     }
   });
   return faces;
 }
 
+// ---------- 凸でない多面体：面を多角形として組み立てる ----------
+
+const scaleV = (a: V, k: number): V => [a[0] * k, a[1] * k, a[2] * k];
+const normV = (a: V): V => scaleV(a, 1 / lenV(a));
+
+/** 平面 (n, d) 上の頂点を n のまわりの角度順に並べ、step 個おきにたどった多角形の面にする（step 2 で五芒星） */
+function polygonFace(n: V, d: number, verts: V[], step: number, color: number): Face {
+  const c0 = scaleV(n, d);
+  const u = normV(sub(verts[0], c0)), w = crossV(n, u);
+  const ring = [...verts].sort((a, b) =>
+    Math.atan2(dotV(sub(a, c0), w), dotV(sub(a, c0), u)) - Math.atan2(dotV(sub(b, c0), w), dotV(sub(b, c0), u)));
+  const k = ring.length;
+  const edges: { e: V; c: number }[] = [];
+  for (let i = 0; i < k; i++) {
+    const a = ring[(i * step) % k], b = ring[((i + 1) * step) % k];
+    let e = normV(crossV(n, sub(b, a)));
+    if (dotV(e, sub(c0, a)) < 0) e = scaleV(e, -1);   // 面の中心の側を内側に
+    edges.push({ e, c: dotV(e, a) });
+  }
+  return { n, d, sides: k, edges, need: step === 1 ? k : k - 1, color };
+}
+
+/** 複合多面体：凸な成分（頂点の組）の面を合わせ、外接球の半径を 1 にそろえる */
+function compound(parts: V[][]): Face[] {
+  const R = Math.max(...parts.flat().map(lenV));
+  return parts.flatMap((vs, ci) => hullFaces(vs.map(v => scaleV(v, 1 / R)), false)
+    .map(f => polygonFace(f.n, f.d, f.verts, 1, ci)));
+}
+
+/** 正多面体の双対（稜の中点で辺どうしが直交して交わる大きさ） */
+function dualVerts(vs: V[]): V[] {
+  const faces = hullFaces(vs, false);
+  let e = Infinity, m: V = vs[0];
+  for (const v of vs.slice(1)) { const l = lenV(sub(v, vs[0])); if (l < e) { e = l; m = v; } }
+  const rho2 = dotV(scaleV([vs[0][0] + m[0], vs[0][1] + m[1], vs[0][2] + m[2]], 0.5), scaleV([vs[0][0] + m[0], vs[0][1] + m[1], vs[0][2] + m[2]], 0.5));
+  return faces.map(f => scaleV(f.n, rho2 / f.d));
+}
+
+/** 頂点の組を回転群で移した像（重なるものは除く） */
+function images(vs: V[], group: number[][]): V[][] {
+  const out: V[][] = [];
+  for (const m of group) {
+    const w = vs.map(v => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]] as V);
+    if (!out.some(o => w.every(a => o.some(b => lenV(sub(a, b)) < 1e-6)))) out.push(w);
+  }
+  return out;
+}
+/** 軸 ax（0 x、1 y、2 z）まわりに 45° 回す */
+function rot45(vs: V[], ax: number): V[] {
+  const c = Math.SQRT1_2, i = (ax + 1) % 3, j = (ax + 2) % 3;
+  return vs.map(v => { const w: V = [v[0], v[1], v[2]]; w[i] = c * v[i] - c * v[j]; w[j] = c * v[i] + c * v[j]; return w; });
+}
+
+/** 向かい合う面の組ごとに番号をふる */
+function pairColors(faces: Face[]): Face[] {
+  const axes: V[] = [];
+  return faces.map(f => {
+    let k = axes.findIndex(a => Math.abs(dotV(a, f.n)) > 1 - 1e-6);
+    if (k < 0) { axes.push(f.n); k = axes.length - 1; }
+    return { ...f, color: k };
+  });
+}
+
+// ケプラー・ポアンソの星型正多面体。頂点は正二十面体か正十二面体の頂点と同じ並び
+const ICO = ev([0, 1, phi]).map(normV);
+let dodCache: V[] | null = null;
+const dod = () => (dodCache ??= dualVerts(ICO).map(normV));   // ICO と向きのそろった正十二面体
+/** 法線 u（正二十面体の頂点の向き）の平面のうち、pts の頂点が u·v = h で5つ並ぶもの */
+function ringFaces(pts: V[], h: number, step: number): Face[] {
+  return pairColors(ICO.map(u => polygonFace(u, h, pts.filter(v => Math.abs(dotV(u, v) - h) < 1e-6), step, 0)));
+}
+function greatIcosahedron(): Face[] {
+  // 正二十面体の頂点で、互いに2つ隣（u·v = −1/√5）どうしの3点が作る三角形
+  const h = -1 / Math.sqrt(5), faces: Face[] = [];
+  for (let a = 0; a < 12; a++) for (let b = a + 1; b < 12; b++) for (let c = b + 1; c < 12; c++) {
+    const [A, B, C] = [ICO[a], ICO[b], ICO[c]];
+    if ([dotV(A, B), dotV(B, C), dotV(A, C)].some(x => Math.abs(x - h) > 1e-6)) continue;
+    let n = normV(crossV(sub(B, A), sub(C, A)));
+    let d = dotV(n, A);
+    if (d < 0) { n = scaleV(n, -1); d = -d; }
+    faces.push(polygonFace(n, d, [A, B, C], 1, 0));
+  }
+  return pairColors(faces);
+}
+const dodRing2 = () => Math.min(...dod().map(v => dotV(v, ICO[0])).filter(x => x > 1e-6));   // 正十二面体の頂点の、面の法線方向の2段目の高さ
+
+const TET: V[] = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
+const CUBE = al([1, 1, 1]), OCTA = al([1, 0, 0]);
+const DOD_RAW = uniq([...al([1, 1, 1]), ...ev([0, 1 / phi, phi])]), ICO_RAW = ev([0, 1, phi]);
+
+const GENERAL: { name: string; group: PolyGroup; faces: () => Face[] }[] = [
+  { name: "小星型十二面体", group: "星型正多面体", faces: () => ringFaces(ICO, 1 / Math.sqrt(5), 2) },
+  { name: "大十二面体", group: "星型正多面体", faces: () => ringFaces(ICO, 1 / Math.sqrt(5), 1) },
+  { name: "大星型十二面体", group: "星型正多面体", faces: () => ringFaces(dod(), dodRing2(), 2) },
+  { name: "大二十面体", group: "星型正多面体", faces: greatIcosahedron },
+  { name: "星型八面体（2つの正四面体）", group: "複合多面体", faces: () => compound([TET, TET.map(v => scaleV(v, -1))]) },
+  { name: "立方体と正八面体", group: "複合多面体", faces: () => compound([CUBE, dualVerts(CUBE)]) },
+  { name: "正十二面体と正二十面体", group: "複合多面体", faces: () => compound([DOD_RAW, dualVerts(DOD_RAW)]) },
+  { name: "5つの正四面体", group: "複合多面体", faces: () => compound(images(TET, icoRotations())) },
+  { name: "5つの立方体", group: "複合多面体", faces: () => compound(images(CUBE, icoRotations())) },
+  { name: "3つの立方体（エッシャー『滝』）", group: "複合多面体", faces: () => compound([0, 1, 2].map(a => rot45(CUBE, a))) },
+  { name: "3つの正八面体（エッシャー『星』）", group: "複合多面体", faces: () => compound([0, 1, 2].map(a => rot45(OCTA, a))) },
+];
+
 let cache: Polyhedron[] | null = null;
 export function polyhedra(): Polyhedron[] {
-  if (!cache) cache = DEFS.map(def => ({ name: def.name, faces: hullFaces(def.verts()) }));
+  if (!cache) cache = [
+    ...DEFS.map((def, i) => ({ name: def.name, group: (i < 5 ? "正多面体" : "半正多面体") as PolyGroup, faces: hullFaces(def.verts()), general: false })),
+    ...GENERAL.map(g => ({ name: g.name, group: g.group, faces: g.faces(), general: true })),
+  ];
   return cache;
 }
 /** 面の数が最も多いもの（変形十二面体の 92 面）。シェーダのループの上限 */
 export const MAX_FACES = 92;
+/** 凸でない多面体の面の多角形の辺の数の上限 */
+export const MAX_EDGES = 5;

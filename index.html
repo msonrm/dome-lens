@@ -27,7 +27,7 @@
       <option value="3">小球：チューリングパターン</option>
       <option value="4">小球：鏡面球（インカメラの映り込み）</option>
       <option value="5">小球：天球（東京から見た天体とアスペクト）</option>
-      <option value="6">小球：多面体（正多面体・半正多面体）</option>
+      <option value="6">小球：多面体（正多面体・半正多面体・星型・複合）</option>
     </select>
     <select id="wallPat">
       <option value="0">内壁：無地</option>
@@ -70,11 +70,11 @@
     <summary>多面体</summary>
     <div class="row"><select id="polyKind"></select></div>
     <div class="row"><select id="polyColor">
-      <option value="0">面の形で塗り分け</option>
+      <option value="0">塗り分け（面の形／向かい合う面／成分）</option>
       <option value="1">単色（白磁）</option>
     </select></div>
     <label class="s">面の不透明度<input id="polyAlpha" type="range" min="0" max="1" step="0.05"><output></output></label>
-    <div class="hint">外接球が小球の大きさになります。向きは「上に来る緯度」と「自転の速さ」で変わります。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。</div>
+    <div class="hint">外接球が小球の大きさになります。塗り分けは、正多面体・半正多面体では面の形ごと、星型正多面体では向かい合う面の組ごと、複合多面体では成分ごとです。向きは「上に来る緯度」と「自転の速さ」で変わります。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。星型・複合では、面どうしが貫き合う線も細く描きます。</div>
   </details>
 
   <details id="wirePanel">
