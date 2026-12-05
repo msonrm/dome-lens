@@ -19,7 +19,11 @@ uniform float uR, uCz, uZb;
 uniform float uInnerR;
 uniform vec3 uBx, uBy, uBz;          // 小球の座標軸（端末座標）。uBz が重力と逆の「上」
 uniform float uLat, uLon;            // 模様の向き：上に来る緯度、経度（自転）
-uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球
+uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体
+// 多面体：面の平面（外接球の半径 1 の多面体の座標。1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
+uniform highp sampler2D uPoly; uniform int uPolyN;
+uniform float uPolyAlpha;            // 面の不透明度（0 で辺だけ、1 で不透明）
+uniform int uPolyColor;              // 0 面の形で塗り分け、1 単色
 // 天球モード（方向はすべて地平座標 ENU：x 東、y 北、z 天頂。uBx/uBy/uBz がその各軸の端末座標）
 uniform vec3 uBodyDir[7]; uniform vec3 uBodyCol[7]; uniform float uBodySize[7];
 uniform vec3 uAspA[21]; uniform vec3 uAspB[21]; uniform vec4 uAspC[21]; uniform int uAspN;
@@ -92,6 +96,68 @@ vec3 ballColor(vec3 n){
   return vec3(0.93, 0.91, 0.87);
 }
 
+
+// ---------- 多面体 ----------
+// 多面体の座標は経緯線の模様と同じ向き（上に来る緯度と自転）に固定する
+mat3 toPolyM(){
+  float la = uLat, lo = uLon;
+  vec3 U  = vec3(cos(la) * cos(lo), cos(la) * sin(lo), sin(la));
+  vec3 Ea = vec3(-sin(lo), cos(lo), 0.0);
+  vec3 No = vec3(-sin(la) * cos(lo), -sin(la) * sin(lo), cos(la));
+  return mat3(Ea, No, U) * transpose(mat3(uBx, uBy, uBz));   // 端末座標 → 多面体の座標
+}
+vec4 polyFace(int i){ return texelFetch(uPoly, ivec2(i, 0), 0); }
+
+// 凸多面体と光線 q + t d（多面体の座標、外接球の半径 1）：入る面と出る面。外れれば t.x > t.y
+void polyHit(vec3 q, vec3 d, out vec2 t, out ivec2 f){
+  t = vec2(-1e9, 1e9); f = ivec2(0);
+  for (int i = 0; i < uPolyN; i++) {
+    vec4 p = polyFace(i);
+    float dn = dot(p.xyz, d), dist = p.w - dot(p.xyz, q);   // dist > 0 なら内側
+    if (abs(dn) < 1e-7) { if (dist < 0.0) t = vec2(1e9, -1e9); continue; }
+    float s = dist / dn;
+    if (dn < 0.0) { if (s > t.x) { t.x = s; f.x = i; } }
+    else if (s < t.y) { t.y = s; f.y = i; }
+  }
+}
+
+// 面 fi の上の点 p から、いちばん近い辺までの距離（多面体の座標）
+float polyEdgeDist(vec3 p, int fi){
+  vec3 ni = polyFace(fi).xyz;
+  float m = 1e9;
+  for (int j = 0; j < uPolyN; j++) {
+    if (j == fi) continue;
+    vec4 q = polyFace(j);
+    float c = dot(ni, q.xyz), s2 = 1.0 - c * c;
+    if (s2 < 1e-6) continue;
+    m = min(m, (q.w - dot(q.xyz, p)) / sqrt(s2));
+  }
+  return m;
+}
+
+vec3 polyColor(int fi){
+  if (uPolyColor == 1) return vec3(0.93, 0.91, 0.87);
+  float n = texelFetch(uPoly, ivec2(fi, 1), 0).x;
+  if (n < 3.5) return vec3(0.86, 0.36, 0.30);   // 三角形
+  if (n < 4.5) return vec3(0.30, 0.50, 0.82);   // 四角形
+  if (n < 5.5) return vec3(0.95, 0.78, 0.30);   // 五角形
+  if (n < 6.5) return vec3(0.40, 0.72, 0.46);   // 六角形
+  if (n < 8.5) return vec3(0.62, 0.46, 0.78);   // 八角形
+  return vec3(0.30, 0.72, 0.76);                // 十角形
+}
+
+// 内壁の点 W に多面体が落とす影の濃さ（0〜1）。光線が多面体を外れた幅で縁をぼかす
+float polyShadow(vec3 W, vec3 L){
+  vec3 C = vec3(0.0, 0.0, uCz);
+  mat3 M = toPolyM();
+  vec2 t; ivec2 f;
+  polyHit(M * (W - C) / uInnerR, M * L, t, f);
+  if (t.y <= 0.0 || t.y > 1e8) return 0.0;
+  float gap = (t.x - t.y) * uInnerR;            // 外れた幅（mm、負なら光線が多面体を通る）
+  float soft = 0.25 + 0.07 * max(t.x, 0.0) * uInnerR;
+  return (1.0 - smoothstep(-soft, soft, gap)) * mix(0.2, 1.0, uPolyAlpha);
+}
+
 // 内壁の色（点 W、光 L）。視線が直接当たるときと、鏡面球に映るときの両方で使う
 // 金属線1組（経度 lon が一定の線を N 本）を内壁の色 col に重ねる。
 // side は経度が増える向きの接線。線の断面を円柱とみなして照りと暗い縁を付け、光と反対側に細い影を落とす
@@ -153,7 +219,8 @@ vec3 wallShade(vec3 W, vec3 L){
   // 小球の影：内壁の点から光の方へ伸ばした線が小球をかすめる度合い（遠いほどぼかす）
   float t = dot(C - W, L);
   float sh = 0.0;
-  if (t > 0.0) {
+  if (uBallPat == 6) sh = polyShadow(W, L) * uShadowK;
+  else if (t > 0.0) {
     float d = length(W + L * t - C);
     float soft = 0.25 + 0.07 * t;
     sh = (1.0 - smoothstep(uInnerR - soft, uInnerR + soft, d)) * uShadowK;
@@ -330,6 +397,43 @@ vec3 skyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   return col;
 }
 
+// 多面体：奥の面（内側）→ 手前の面の順に、面の不透明度で重ねる。辺は常に不透明な線で描く
+vec3 polyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
+  vec3 C = vec3(0.0, 0.0, uCz);
+  vec2 hs = hitSphere(ro, rd, C, uR);
+  vec3 W = ro + rd * max(hs.y, 0.0);
+  vec3 col = W.z > uZb + 0.01 ? vec3(0.01, 0.012, 0.02) : wallShade(W, L);
+  mat3 M = toPolyM(), Mi = transpose(M);
+  vec3 q = M * (ro - C) / uInnerR, d = M * rd;
+  vec2 t; ivec2 f;
+  polyHit(q, d, t, f);
+  if (t.x >= t.y || t.y <= 0.0) return col;
+  const vec3 EDGE = vec3(0.09, 0.09, 0.11);
+  const float EW = 0.16;                         // 辺の線の半分の太さ（mm）
+  // 奥の面（内側から見る）
+  float dB = polyEdgeDist(q + d * t.y, f.y) * uInnerR;
+  float aaB = fwidth(dB);
+  float wB = max(EW, aaB);                       // 画面上で細くなりすぎないように
+  float eB = 1.0 - smoothstep(wB - aaB, wB + aaB, dB);
+  vec3 nB = -(Mi * polyFace(f.y).xyz);
+  vec3 cB = polyColor(f.y) * (0.14 + 0.5 * max(dot(nB, L), 0.0));
+  col = mix(col, mix(cB, EDGE, eB), max(uPolyAlpha, eB));
+  // 手前の面
+  if (t.x > 0.0) {
+    float dF = polyEdgeDist(q + d * t.x, f.x) * uInnerR;
+    float aaF = fwidth(dF);
+    float wF = max(EW, aaF);
+    float eF = 1.0 - smoothstep(wF - aaF, wF + aaF, dF);
+    vec3 nF = Mi * polyFace(f.x).xyz;
+    float lam = max(dot(nF, L), 0.0);
+    vec3 cF = polyColor(f.x) * (0.16 + 0.84 * lam);
+    float spec = pow(max(dot(nF, normalize(L + V)), 0.0), 60.0) * 0.45;
+    col = mix(col, mix(cF, EDGE, eF), max(uPolyAlpha, eF));
+    col += vec3(spec) * (1.0 - eF) * (0.3 + 0.7 * uPolyAlpha);   // 透明でも照りは残す（ガラスの板のように）
+  }
+  return col;
+}
+
 void main(){
   // 見立て：薄いガラスの殻の中が空気で満たされている。
   // 実物のドームでの屈折は「どの画素に届くか」にだけ効かせ、色を決める視線は目からまっすぐ進める。
@@ -341,6 +445,7 @@ void main(){
   vec3 L = normalize(uLight);
   vec3 col;
   if (uBallPat == 5) { o = vec4(skyRender(ro, rd, L, V), 1.0); return; }
+  if (uBallPat == 6) { o = vec4(polyRender(ro, rd, L, V), 1.0); return; }
 
   vec2 hb = hitSphere(ro, rd, C, uInnerR);
   if (hb.x > 0.0) {

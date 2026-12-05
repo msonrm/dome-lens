@@ -27,6 +27,7 @@
       <option value="3">小球：チューリングパターン</option>
       <option value="4">小球：鏡面球（インカメラの映り込み）</option>
       <option value="5">小球：天球（東京から見た天体とアスペクト）</option>
+      <option value="6">小球：多面体（正多面体・半正多面体）</option>
     </select>
     <select id="wallPat">
       <option value="0">内壁：無地</option>
@@ -65,6 +66,17 @@
     </div>
   </details>
 
+  <details id="polyPanel">
+    <summary>多面体</summary>
+    <div class="row"><select id="polyKind"></select></div>
+    <div class="row"><select id="polyColor">
+      <option value="0">面の形で塗り分け</option>
+      <option value="1">単色（白磁）</option>
+    </select></div>
+    <label class="s">面の不透明度<input id="polyAlpha" type="range" min="0" max="1" step="0.05"><output></output></label>
+    <div class="hint">外接球が小球の大きさになります。向きは「上に来る緯度」と「自転の速さ」で変わります。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。</div>
+  </details>
+
   <details id="wirePanel">
     <summary>金属線（弾く・なぞる）</summary>
     <div class="row">
@@ -75,7 +87,7 @@
     </div>
     <label class="s">回す強さ<input id="wireGain" type="range" min="0.2" max="3" step="0.05"><output></output></label>
     <div class="info" id="wireInfo"></div>
-    <div class="hint">タッチ確認：画面のどこでタッチが検出されたかを丸で表示します。線に触れたときアルミ箔の位置に丸が出るか確かめてください。線を登録：アルミ箔につながる線に 1 本ずつ触れ（順番・置き場所は自由）、最後に「登録を終える」を押します。登録後は、線に軽く触れて離すと、球の中心から見たその線のアルミ箔の方向へ球を弾きます。続けて別の線に触れると、なぞった向きに回ります（経緯線・チェッカー・無地は揺れて戻る、チューリングパターンは回ったまま、天球は地平面を保って回る）。操作するときはパネルを「隠す」で閉じてください。</div>
+    <div class="hint">タッチ確認：画面のどこでタッチが検出されたかを丸で表示します。線に触れたときアルミ箔の位置に丸が出るか確かめてください。線を登録：アルミ箔につながる線に 1 本ずつ触れ（順番・置き場所は自由）、最後に「登録を終える」を押します。登録後は、線に軽く触れて離すと、球の中心から見たその線のアルミ箔の方向へ球を弾きます。続けて別の線に触れると、なぞった向きに回ります（経緯線・チェッカー・無地・多面体は揺れて戻る、チューリングパターンは回ったまま、天球は地平面を保って回る）。操作するときはパネルを「隠す」で閉じてください。</div>
   </details>
 
   <details id="mirrorPanel">

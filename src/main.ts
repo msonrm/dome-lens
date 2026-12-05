@@ -7,6 +7,7 @@ import { TiltSensor } from "./level";
 import { load, save, type Settings } from "./settings";
 import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
+import { polyhedra, MAX_FACES } from "./polyhedra";
 import { WireInput, rotateAbout, rotateByVec, type Pad } from "./wires";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -33,6 +34,9 @@ interface PageSettings {
   wireInvert: boolean;    // なぞった向きと回る向きを反転
   wireGain: number;       // 回す強さ
   sensorRot: string;      // センサーの向きの補正（"auto" か、自動に足す角度）
+  polyKind: number;       // 多面体の種類（polyhedra() の番号）
+  polyColor: number;      // 0 面の形で塗り分け、1 単色
+  polyAlpha: number;      // 面の不透明度
 }
 const PDEF: PageSettings = {
   ratio: 0.6, ballPat: 0, wallPat: 1, lat: 35, spd: 6, lightAz: 135, lightElev: 55, D: 300, lightBearing: 315, followTau: 3,
@@ -40,6 +44,7 @@ const PDEF: PageSettings = {
   spread: 2.0, camSat: 1.0,
   skyMode: "now", skyTime: "", belowDark: 0.75,
   pads: [], wireInvert: false, wireGain: 1, sensorRot: "auto",
+  polyKind: 15, polyColor: 0, polyAlpha: 1,
 };
 const PKEY = "domeLens.sphere.v1";
 const P: PageSettings = { ...PDEF };
@@ -52,7 +57,8 @@ const canvas = $<HTMLCanvasElement>("gl");
 let renderer: Renderer;
 try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz", "uBallPat", "uWallPat", "uField", "uFieldN",
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
-    "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN"]); }
+    "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
+    "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -135,7 +141,7 @@ wires.onPad = k => {
 };
 // 回転の状態。回転は「画面の面内の軸×角度」のベクトルで表す。
 // 向き d へ頂上が転がる回転の軸は z×d ＝ (−d.y, d.x)
-const rollA = { x: 0, y: 0 }, rollAv = { x: 0, y: 0 };   // 揺れて戻る（経緯線・チェッカー・無地）
+const rollA = { x: 0, y: 0 }, rollAv = { x: 0, y: 0 };   // 揺れて戻る（経緯線・チェッカー・無地・多面体）
 const rollBv = { x: 0, y: 0 };                            // 回ったまま（チューリングパターン）
 let rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 let skyPsi = 0, skyPsiV = 0;                              // 天球：天頂軸まわり
@@ -175,20 +181,20 @@ let ballUp: Vec3 = { x: 0, y: 0, z: 1 };
 // ---------- UI ----------
 type SKey = "d" | "h" | "n" | "gap" | "glass" | "camX" | "camY";
 type PKey = "ratio" | "lat" | "spd" | "lightAz" | "lightElev" | "D" | "lightBearing" | "followTau"
-  | "rdSteps" | "rdFA" | "rdKA" | "rdFB" | "rdKB" | "rdAxisTilt" | "rdBlend" | "spread" | "camSat" | "belowDark" | "wireGain";
+  | "rdSteps" | "rdFA" | "rdKA" | "rdFB" | "rdKB" | "rdAxisTilt" | "rdBlend" | "spread" | "camSat" | "belowDark" | "wireGain" | "polyAlpha";
 const units: Record<string, string> = {
   d: "mm", h: "mm", n: "", gap: "mm", glass: "mm", camX: "mm", camY: "mm",
   ratio: "×", lat: "°", spd: "°/s", lightAz: "°", lightElev: "°", D: "mm", lightBearing: "°", followTau: "秒",
-  rdSteps: "/フレーム", rdFA: "", rdKA: "", rdFB: "", rdKB: "", rdAxisTilt: "°", rdBlend: "", spread: "×", camSat: "", belowDark: "", wireGain: "×",
+  rdSteps: "/フレーム", rdFA: "", rdKA: "", rdFB: "", rdKB: "", rdAxisTilt: "°", rdBlend: "", spread: "×", camSat: "", belowDark: "", wireGain: "×", polyAlpha: "",
 };
 const sKeys: SKey[] = ["d", "h", "n", "gap", "glass", "camX", "camY"];
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
 const ratioToFov = (r: number) => Math.round(360 / Math.PI * Math.atan(0.5 / r));
 const pKeys: PKey[] = ["ratio", "lat", "spd", "lightAz", "lightElev", "D", "lightBearing", "followTau",
-  "rdSteps", "rdFA", "rdKA", "rdFB", "rdKB", "rdAxisTilt", "rdBlend", "spread", "camSat", "belowDark", "wireGain"];
+  "rdSteps", "rdFA", "rdKA", "rdFB", "rdKB", "rdAxisTilt", "rdBlend", "spread", "camSat", "belowDark", "wireGain", "polyAlpha"];
 const fmt = (k: string, v: number) =>
-  (k === "n" || k === "ratio" || k === "rdBlend" || k === "spread" || k === "camSat" || k === "belowDark" || k === "wireGain" ? v.toFixed(2) : k.startsWith("rdF") || k.startsWith("rdK") ? v.toFixed(4) : String(v)) + units[k];
+  (k === "n" || k === "ratio" || k === "rdBlend" || k === "spread" || k === "camSat" || k === "belowDark" || k === "wireGain" || k === "polyAlpha" ? v.toFixed(2) : k.startsWith("rdF") || k.startsWith("rdK") ? v.toFixed(4) : String(v)) + units[k];
 
 // ---------- 鏡面球に映すインカメラの映像 ----------
 const camVideo = document.createElement("video");
@@ -265,6 +271,41 @@ $<HTMLInputElement>("skyTime").addEventListener("input", e => {
 });
 $("bSkyNow").onclick = () => { P.skyMode = "now"; skyDirty = true; sync(); saveAll(); };
 
+// ---------- 多面体 ----------
+// 面の平面をテクスチャで渡す（1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
+const POLYS = polyhedra();
+$<HTMLSelectElement>("polyKind").innerHTML = POLYS.map((p, i) =>
+  (i === 0 ? `<optgroup label="正多面体">` : i === 5 ? `</optgroup><optgroup label="半正多面体">` : "") +
+  `<option value="${i}">${p.name}</option>`).join("") + "</optgroup>";
+let polyTex: WebGLTexture | null = null;
+let polyTexKind = -1;
+function updatePolyTexture(gl: WebGL2RenderingContext): number {
+  const k = Math.max(0, Math.min(POLYS.length - 1, P.polyKind));
+  const faces = POLYS[k].faces;
+  if (!polyTex) {
+    polyTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, polyTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  }
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, polyTex);
+  if (polyTexKind !== k) {
+    const a = new Float32Array(MAX_FACES * 2 * 4);
+    faces.forEach((f, i) => {
+      a.set([f.n[0], f.n[1], f.n[2], f.d], i * 4);
+      a[(MAX_FACES + i) * 4] = f.sides;
+    });
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_FACES, 2, 0, gl.RGBA, gl.FLOAT, a);
+    polyTexKind = k;
+  }
+  gl.activeTexture(gl.TEXTURE0);
+  return faces.length;
+}
+$<HTMLSelectElement>("polyKind").addEventListener("change", e => { P.polyKind = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); });
+$<HTMLSelectElement>("polyColor").addEventListener("change", e => { P.polyColor = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); });
+
 // ---------- チューリングパターン ----------
 let rd: ReactionDiffusion | null = null;
 function ensureRD(): ReactionDiffusion | null {
@@ -299,6 +340,8 @@ function sync() {
   $<HTMLSelectElement>("ballPat").value = String(P.ballPat);
   $<HTMLSelectElement>("wallPat").value = String(P.wallPat);
   $<HTMLSelectElement>("rdRes").value = String(P.rdRes);
+  $<HTMLSelectElement>("polyKind").value = String(P.polyKind);
+  $<HTMLSelectElement>("polyColor").value = String(P.polyColor);
   $<HTMLSelectElement>("skyMode").value = P.skyMode;
   $<HTMLInputElement>("skyTime").value = P.skyMode === "set" ? P.skyTime : dateToJst(new Date());
   $<HTMLSelectElement>("rdVary").value = String(P.rdVary);
@@ -314,7 +357,8 @@ function sync() {
   $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(S.fxRatio) + "°";
   // 選んでいる模様とセンサーの状態に関係のある項目だけ見せる
   const show = (id: string, on: boolean) => { $(id).style.display = on ? "" : "none"; };
-  show("orientRows", P.ballPat === 0 || P.ballPat === 1 || P.ballPat === 3);
+  show("orientRows", P.ballPat === 0 || P.ballPat === 1 || P.ballPat === 3 || P.ballPat === 6);
+  show("polyPanel", P.ballPat === 6);
   show("mirrorPanel", P.ballPat === 4);
   show("skyPanel", P.ballPat === 5);
   show("rdPanel", P.ballPat === 3);
@@ -334,6 +378,7 @@ $<HTMLSelectElement>("ballPat").addEventListener("change", e => {
   P.ballPat = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); sync();
   if (P.ballPat === 3) ($("rdPanel") as HTMLDetailsElement).open = true;
   if (P.ballPat === 5) { ($("skyPanel") as HTMLDetailsElement).open = true; skyDirty = true; }
+  if (P.ballPat === 6) ($("polyPanel") as HTMLDetailsElement).open = true;
   if (P.ballPat === 4) { void startCamera(); ($("mirrorPanel") as HTMLDetailsElement).open = true; } else stopCamera();
 });
 $<HTMLSelectElement>("rdRes").addEventListener("change", e => {
@@ -460,7 +505,7 @@ function frame(now: number) {
     skyPsi += skyPsiV * dt; skyPsiV *= Math.exp(-dt / 2.0);
   }
   let bx = xb, by = yb, bz = zb;
-  if (P.ballPat === 0 || P.ballPat === 1 || P.ballPat === 2) {
+  if (P.ballPat === 0 || P.ballPat === 1 || P.ballPat === 2 || P.ballPat === 6) {
     bx = rotateByVec(xb, rollA.x, rollA.y); by = rotateByVec(yb, rollA.x, rollA.y); bz = rotateByVec(zb, rollA.x, rollA.y);
   } else if (P.ballPat === 3) {
     const M = rollB, ap = (v: Vec3) => ({ x: M.x.x * v.x + M.y.x * v.y + M.z.x * v.z, y: M.x.y * v.x + M.y.y * v.y + M.z.y * v.z, z: M.x.z * v.x + M.y.z * v.y + M.z.z * v.z });
@@ -546,6 +591,12 @@ function frame(now: number) {
       gl.uniform1f(u.uFaceZ, E.z);
       gl.uniform1f(u.uSpread, P.spread);
       gl.uniform1f(u.uCamSat, P.camSat);
+    }
+    if (P.ballPat === 6) {
+      gl.uniform1i(u.uPolyN, updatePolyTexture(gl));
+      gl.uniform1i(u.uPoly, 3);
+      gl.uniform1f(u.uPolyAlpha, P.polyAlpha);
+      gl.uniform1i(u.uPolyColor, P.polyColor);
     }
     if (field) {
       gl.activeTexture(gl.TEXTURE1);
