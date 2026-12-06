@@ -21,11 +21,12 @@ const S = SNOW;
 /** 積もった粒の円の半径（小球の半径 1） */
 export const SNOW_SR = 0.017;
 export const SNOW_MAX = 1100;              // 粒の数の上限
-// 描画の高速化：舞っている粒を、見る向きに垂直な面に投影した 16×16 の升目に振り分け、
-// 画素ごとには自分の視線が通る升目の粒だけを調べる。視線の向きのばらつきと粒の大きさの分、升目の外側にも入れる
+// 描画の高速化：視線はすべて目の位置から出るので、舞っている粒を「目から見た向き」の 32×32 の升目に振り分け、
+// 画素ごとには自分の視線が通る升目の粒だけを調べる。粒の光る半径の分だけ、升目の外側にも入れる
+export const SNOW_FBINS = 32;
 export const SNOW_BINS = 16;
-export const SNOW_LIST_W = 1024, SNOW_LIST_H = 8;   // 升目ごとに並べた粒（重複を含む）のテクスチャ
-const BIN_MARGIN = 0.11;
+export const SNOW_LIST_W = 1024, SNOW_LIST_H = 16;   // 升目ごとに並べた粒（重複を含む）のテクスチャ
+const FLAKE_REACH = 0.055;   // 舞っている粒が光って見える半径の上限（シェーダの r·√6 より少し大きく）
 // 積もった粒も、上から見た x, y の 16×16 の升目に振り分けて渡す（面の上の点では、その升目の粒だけを調べる）
 
 const inRoof = (x: number, y: number, z: number) =>
@@ -68,12 +69,13 @@ export class SnowGlobe {
   sinceStir = 0;
   /** 升目ごとに並べた舞っている粒と、升目の (先頭, 数) */
   packed = new Float32Array(SNOW_LIST_W * SNOW_LIST_H * 4);
-  cells = new Float32Array(SNOW_BINS * SNOW_BINS * 4);
+  cells = new Float32Array(SNOW_FBINS * SNOW_FBINS * 4);
   listLen = 0;
   flying = 0;
-  e1: V3 = [1, 0, 0]; e2: V3 = [0, 1, 0];   // 升目の面の 2 軸（小球の座標）
+  // 升目の決め方（小球の座標）：視線の向き d に対し (d·e1, d·e2) / (d·ev) を升目の座標（−1〜1）にする
+  e1: V3 = [1, 0, 0]; e2: V3 = [0, 1, 0]; ev: V3 = [0, 0, -1];
   private binOf = new Int32Array(SNOW_MAX * 4);   // 粒ごとの升目の範囲 x0, x1, y0, y1
-  private fill = new Int32Array(SNOW_BINS * SNOW_BINS);
+  private fill = new Int32Array(SNOW_FBINS * SNOW_FBINS);
 
   constructor(n: number) { this.setCount(n); this.stir(1, [0, 0, 1], true); }
 
@@ -200,8 +202,8 @@ export class SnowGlobe {
     this.sinceStir = 0;
   }
 
-  /** dt 秒進める。up は小球の座標での本当の上、fall は落ちる速さ（半径/秒）、view は見る向き（小球の座標） */
-  step(dt: number, up: V3, fall: number, view: V3 = [0, 0, -1]) {
+  /** dt 秒進める。up は小球の座標での本当の上、fall は落ちる速さ（半径/秒）、eye は目の位置（小球の座標、中心からの距離は 1 より大） */
+  step(dt: number, up: V3, fall: number, eye: V3 = [0, 0, 20]) {
     this.time += dt; this.sinceStir += dt;
     const t = this.time, om = this.omega, K = this.turb * 0.45;
     const relax = 1 - Math.exp(-dt / 0.25);
@@ -264,28 +266,35 @@ export class SnowGlobe {
     const dw = Math.exp(-dt / 3.0);
     om[0] *= dw; om[1] *= dw; om[2] *= dw;
     this.turb *= Math.exp(-dt / 2.5);
-    this.binFlying(view);
+    this.binFlying(eye);
   }
 
-  /** 舞っている粒を、見る向きに垂直な面の升目に振り分ける（数えてから並べる） */
-  private binFlying(view: V3) {
-    const B = SNOW_BINS, cap = SNOW_LIST_W * SNOW_LIST_H;
-    const vl = Math.hypot(view[0], view[1], view[2]) || 1;
-    const v: V3 = [view[0] / vl, view[1] / vl, view[2] / vl];
+  /** 舞っている粒を、目から見た向きの升目に振り分ける（数えてから並べる） */
+  private binFlying(eye: V3) {
+    const B = SNOW_FBINS, cap = SNOW_LIST_W * SNOW_LIST_H;
+    const el = Math.max(1.05, Math.hypot(eye[0], eye[1], eye[2]));
+    const v: V3 = [-eye[0] / el, -eye[1] / el, -eye[2] / el];   // 目から球の中心へ
     const a: V3 = Math.abs(v[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
     let e1: V3 = [v[1] * a[2] - v[2] * a[1], v[2] * a[0] - v[0] * a[2], v[0] * a[1] - v[1] * a[0]];
     const l1 = Math.hypot(e1[0], e1[1], e1[2]); e1 = [e1[0] / l1, e1[1] / l1, e1[2] / l1];
     const e2: V3 = [v[1] * e1[2] - v[2] * e1[1], v[2] * e1[0] - v[0] * e1[2], v[0] * e1[1] - v[1] * e1[0]];
-    this.e1 = e1; this.e2 = e2;
+    // 球が見える向きの範囲（中心からの傾きの正接）で −1〜1 にそろえる
+    const tmax = 1.02 / Math.sqrt(el * el - 1);
+    this.e1 = [e1[0] / tmax, e1[1] / tmax, e1[2] / tmax]; this.e2 = [e2[0] / tmax, e2[1] / tmax, e2[2] / tmax]; this.ev = v;
     const cnt = this.fill; cnt.fill(0);
     const toCell = (u: number) => Math.floor((u * 0.5 + 0.5) * B);
     let m = 0;
     for (let i = 0; i < this.n; i++) {
       if (this.settled[i]) continue;
-      const p = i * 4, x = this.pos[p], y = this.pos[p + 1], z = this.pos[p + 2];
-      const u = x * e1[0] + y * e1[1] + z * e1[2], w = x * e2[0] + y * e2[1] + z * e2[2];
-      const x0 = Math.max(0, toCell(u - BIN_MARGIN)), x1 = Math.min(B - 1, toCell(u + BIN_MARGIN));
-      const y0 = Math.max(0, toCell(w - BIN_MARGIN)), y1 = Math.min(B - 1, toCell(w + BIN_MARGIN));
+      // 目から粒へ
+      const p = i * 4, x = this.pos[p] - eye[0], y = this.pos[p + 1] - eye[1], z = this.pos[p + 2] - eye[2];
+      const dep = Math.max(1e-3, x * v[0] + y * v[1] + z * v[2]);
+      const k = 1 / (dep * tmax);
+      const u = (x * e1[0] + y * e1[1] + z * e1[2]) * k, w = (x * e2[0] + y * e2[1] + z * e2[2]) * k;
+      // 視線から粒までの距離が FLAKE_REACH 以内になる向きの範囲（少し広めに、目からの距離で補う）
+      const mg = FLAKE_REACH * k * Math.hypot(x, y, z) / dep;
+      const x0 = Math.max(0, toCell(u - mg)), x1 = Math.min(B - 1, toCell(u + mg));
+      const y0 = Math.max(0, toCell(w - mg)), y1 = Math.min(B - 1, toCell(w + mg));
       this.binOf.set([x0, x1, y0, y1], i * 4);
       for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) cnt[cy * B + cx]++;
       m++;
@@ -317,7 +326,7 @@ const f = (v: number) => v.toFixed(4);
 export const SNOW_GLSL = `
 uniform highp sampler2D uSnowP;                       // 升目ごとに並べた舞っている雪の粒（x, y, z, 乱数）
 uniform highp sampler2D uSnowCell;                    // 升目の (先頭, 数)
-uniform vec3 uSnowE1, uSnowE2;                        // 升目の面の 2 軸（小球の座標）
+uniform vec3 uSnowE1, uSnowE2, uSnowEV;               // 目から見た向きの升目を決める軸（小球の座標）
 uniform highp sampler2D uSnowS, uSnowSCell;            // 上から見た升目ごとに並べた積もった粒（x, y, z, 乱数）と、升目の (先頭, 数)
 uniform float uTime;
 const float SG = ${f(S.G)};
@@ -476,9 +485,9 @@ vec3 snowRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   col = inner;
   // 舞っている雪：視線のそばを通る粒を、手前にあるものだけ光らせる
   vec3 acc = vec3(0.0);
-  // 視線が球の中心にいちばん近づく点で、升目を決める
-  vec3 pc = q + d * dot(-q, d);
-  ivec2 cc = clamp(ivec2(floor((vec2(dot(pc, uSnowE1), dot(pc, uSnowE2)) * 0.5 + 0.5) * ${SNOW_BINS}.0)), ivec2(0), ivec2(${SNOW_BINS - 1}));
+  // 視線（目から出る）の向きで升目を決める
+  vec2 key = vec2(dot(d, uSnowE1), dot(d, uSnowE2)) / max(dot(d, uSnowEV), 1e-4);
+  ivec2 cc = clamp(ivec2(floor((key * 0.5 + 0.5) * ${SNOW_FBINS}.0)), ivec2(0), ivec2(${SNOW_FBINS - 1}));
   vec4 cell = texelFetch(uSnowCell, cc, 0);
   int i0 = int(cell.x + 0.5), nC = int(cell.y + 0.5);
   for (int k = 0; k < ${SNOW_MAX}; k++) {
