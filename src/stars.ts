@@ -59,7 +59,7 @@ export function makeStarCube(gl: WebGL2RenderingContext, N = 512): WebGLTexture 
     // 星座線：線分を細かく分けて、面の後ろ側にかかる部分を除く
     gl2.clearRect(0, 0, N, N);
     gl2.strokeStyle = "#fff";
-    gl2.lineWidth = 1.1;
+    gl2.lineWidth = 1.7;
     gl2.beginPath();
     for (const pl of lines) {
       for (let i = 0; i + 3 < pl.length; i += 2) {
