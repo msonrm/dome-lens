@@ -146,7 +146,7 @@
         <option value="1">3 灯（正面・補助・輪郭）</option>
       </select><span></span></label>
       <div class="row"><button id="bTeaCam">インカメラを映す</button></div>
-      <div class="hint">コンピューターグラフィックスの定番、ユタ・ティーポット（Martin Newell、1975 年）です。金属とガラスには内壁が映り込み、「インカメラを映す」をオンにすると上側にインカメラの映像も映ります（カメラの位置や画角は鏡面球の設定を使います）。3 灯の照明は見る人に対して固定で、スマホを傾けても当たり方が変わりません。1 灯は部屋の光（「全体」タブの光）です。法線は面の向きを色で表します（右が赤、上が緑、手前が青）。</div>
+      <div class="hint">コンピューターグラフィックスの定番、ユタ・ティーポット（Martin Newell、1975 年）です。金属とガラスには内壁が映り込み、「インカメラを映す」をオンにすると上側にインカメラの映像も映ります（カメラの位置や画角は下の「インカメラ」で、鏡面球とは別に調整します）。3 灯の照明は見る人に対して固定で、スマホを傾けても当たり方が変わりません。1 灯は部屋の光（「全体」タブの光）です。法線は面の向きを色で表します（右が赤、上が緑、手前が青）。</div>
     </div>
 
     <div data-ball="compass">
@@ -176,6 +176,9 @@
       <label class="s">映り込みの広がり<input id="spread" type="range" min="1" max="4" step="0.05"><output></output></label>
       <label class="s">映像の彩度<input id="camSat" type="range" min="0" max="1" step="0.05"><output></output></label>
       <div class="hint">映り込みの広がり：1 は物理どおり（カメラの映像は球の中央だけ）。大きくすると映像が球の縁まで広がり、エッシャーの自画像のように部屋全体が映った見え方になります。映像の彩度を 0 にすると白黒になります。</div>
+    </div>
+
+    <div data-ball="mirror teapot">
       <details>
         <summary>インカメラ</summary>
         <label class="s">カメラ位置 横<input id="camX" type="range" min="-40" max="40" step="0.5"><output></output></label>
