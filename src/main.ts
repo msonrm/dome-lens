@@ -317,6 +317,7 @@ let teaTex: { node: WebGLTexture; tri: WebGLTexture; nNode: number } | null = nu
 const TEA_COLORS: [number, number, number][] = [
   [0.92, 0.90, 0.86], [0.78, 0.13, 0.10], [0.16, 0.34, 0.72], [0.92, 0.74, 0.16],
   [0.22, 0.56, 0.32], [1.0, 0.78, 0.36], [0.95, 0.95, 0.97], [0.96, 0.62, 0.46],
+  [0.55, 0.95, 0.85],   // 青緑（ワイヤーフレームの線に映える色）
 ];
 /** 浮動小数のデータテクスチャを作って中身を入れる（最近傍で読む） */
 function dataTexInit(gl: WebGL2RenderingContext, unit: number, w: number, h: number, data: Float32Array): WebGLTexture {
@@ -454,6 +455,7 @@ function sync() {
   document.querySelectorAll<HTMLElement>(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === A.tab));
   document.querySelectorAll<HTMLElement>("section[data-tab]").forEach(s => show(s, s.dataset.tab === A.tab));
   document.querySelectorAll<HTMLElement>("[data-ball]").forEach(el => show(el, el.dataset.ball!.split(" ").includes(A.ball)));
+  show($("teaColor").parentElement!, ST.balls.teapot.teaMat !== 5);   // 法線は面の向きで色が決まるので「色」は使わない
   show($("lightNoSensor"), !tiltOn);
   show($("lightSensor"), tiltOn);
   $("ui").classList.toggle("top", A.panelPos === "top");

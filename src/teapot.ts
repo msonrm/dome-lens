@@ -121,7 +121,7 @@ export const TEAPOT_GLSL = `
 uniform highp sampler2D uTeaNode, uTeaTri;
 uniform int uTeaNodeN;       // BVH の節の数
 uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム（透ける）、4 トゥーン、5 法線、6 ワイヤーフレーム（隠線消去）
-uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い）
+uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い、ワイヤーフレームでは線の色）
 uniform int uTeaLights;     // 0 1 灯（部屋の光）、1 3 灯（見る人に固定：正面・補助・輪郭）
 // 横 1024 のテクスチャの i 番目。引数の sampler2D にも highp を付ける（付けないと精度が lowp 扱いになり、
 // それを守るスマホの GPU では読んだ値が 16 ビットの浮動小数に丸められ、2048 を超える番号がずれる）
@@ -255,10 +255,10 @@ vec3 teapotRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
       bool front = dot(nl, d) < 0.0;
       float w = max(0.006, px);
       float a = 1.0 - smoothstep(w - px, w + px, teaWireDist(tri, p));
-      vec3 lc = front ? vec3(0.55, 0.95, 0.85) : vec3(0.30, 0.62, 0.58);
+      vec3 lc = front ? uTeaCol : uTeaCol * 0.62;   // 線は「色」の色。裏の線は暗く
       a *= front ? 1.0 : 0.9;
       acc += tr * a * lc; tr *= 1.0 - a;
-      if (hidden) { acc += tr * vec3(0.035, 0.06, 0.06); tr = 0.0; break; }
+      if (hidden) { acc += tr * (vec3(0.025) + uTeaCol * 0.04); tr = 0.0; break; }
       tm = t + 1e-4;
       if (tr < 0.03) break;
     }
