@@ -124,8 +124,24 @@ uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガ�
 uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い）
 uniform int uTeaLights;     // 0 1 灯（部屋の光）、1 3 灯（見る人に固定：正面・補助・輪郭）
 vec4 teaTex(sampler2D s, int i){ return texelFetch(s, ivec2(i % ${TEA_TEX_W}, i / ${TEA_TEX_W}), 0); }
+// 三角形 tri と光線の交差（Möller–Trumbore）。tMin より先で tBest より手前に当たれば更新する。
+// ループの中で continue / break を使わない（一部のスマホの GPU のドライバで、入れ子のループの continue が誤る）
+void teaTri(vec3 q, vec3 d, float tMin, int tri, inout float tBest, inout int triBest, inout vec2 bcBest){
+  vec3 v0 = teaTex(uTeaTri, tri * 6).xyz, v1 = teaTex(uTeaTri, tri * 6 + 1).xyz, v2 = teaTex(uTeaTri, tri * 6 + 2).xyz;
+  vec3 e1 = v1 - v0, e2 = v2 - v0, p = cross(d, e2);
+  float det = dot(e1, p);
+  if (abs(det) < 1e-12) return;
+  float inv = 1.0 / det;
+  vec3 s = q - v0;
+  float u = dot(s, p) * inv;
+  vec3 qq = cross(s, e1);
+  float v = dot(d, qq) * inv;
+  float t = dot(e2, qq) * inv;
+  bool ok = u >= -1e-5 && v >= -1e-5 && u + v <= 1.00001 && t > tMin && t < tBest;
+  if (ok) { tBest = t; triBest = tri; bcBest = vec2(u, v); }
+}
 // 光線 q + t d（ティーポットの座標）と三角形の交差。一番近いもの（t が tMin より先、tMax より手前）。
-// スマホの GPU でも確実に動くよう、配列のスタックを使わず、節を前から順にたどる（箱に当たらなければ部分木を飛ばす）
+// 配列のスタックを使わず、節を前から順にたどる（箱に当たらなければ部分木の後へ飛ぶ）
 bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, out vec2 bcH){
   // 0 で割らないよう、向きの成分はごく小さな値で下支えする
   vec3 sg = vec3(greaterThanEqual(d, vec3(0.0))) * 2.0 - 1.0;
@@ -134,31 +150,21 @@ bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, 
   int ni = 0;
   for (int it = 0; it < 8192; it++) {
     if (ni >= uTeaNodeN) break;
-    vec4 a = teaTex(uTeaNode, ni * 2), b = teaTex(uTeaNode, ni * 2 + 1);
-    vec3 t0 = (a.xyz - q) * id, t1 = (b.xyz - q) * id;
-    vec3 tn = min(t0, t1), tf = max(t0, t1);
-    float n0 = max(max(tn.x, tn.y), max(tn.z, tMin)), f0 = min(min(tf.x, tf.y), min(tf.z, tH));
-    int cnt = int(b.w + 0.5), aw = int(a.w + 0.5);
-    if (n0 > f0 + 1e-5) { ni = cnt == 0 ? aw : ni + 1; continue; }   // 外れ：部分木を飛ばす
-    if (cnt == 0) { ni++; continue; }                                 // 当たり：左の子へ
-    int first = aw;
-    ni++;
-    for (int k = 0; k < 4; k++) {
-      if (k >= cnt) break;
-      int tri = first + k;
-      vec3 v0 = teaTex(uTeaTri, tri * 6).xyz, v1 = teaTex(uTeaTri, tri * 6 + 1).xyz, v2 = teaTex(uTeaTri, tri * 6 + 2).xyz;
-      vec3 e1 = v1 - v0, e2 = v2 - v0, p = cross(d, e2);
-      float det = dot(e1, p);
-      if (abs(det) < 1e-9) continue;
-      float inv = 1.0 / det;
-      vec3 s = q - v0;
-      float u = dot(s, p) * inv;
-      if (u < -1e-6 || u > 1.000001) continue;
-      vec3 qq = cross(s, e1);
-      float v = dot(d, qq) * inv;
-      if (v < -1e-6 || u + v > 1.000001) continue;
-      float t = dot(e2, qq) * inv;
-      if (t > tMin && t < tH) { tH = t; triH = tri; bcH = vec2(u, v); }
+    {
+      vec4 a = teaTex(uTeaNode, ni * 2), b = teaTex(uTeaNode, ni * 2 + 1);
+      vec3 t0 = (a.xyz - q) * id, t1 = (b.xyz - q) * id;
+      vec3 tn = min(t0, t1), tf = max(t0, t1);
+      float n0 = max(max(tn.x, tn.y), max(tn.z, tMin)), f0 = min(min(tf.x, tf.y), min(tf.z, tH));
+      int cnt = int(b.w + 0.5), aw = int(a.w + 0.5);
+      if (n0 > f0 + 1e-5) {
+        ni = cnt == 0 ? aw : ni + 1;                  // 外れ：部分木を飛ばす
+      } else {
+        if (cnt > 0) teaTri(q, d, tMin, aw, tH, triH, bcH);
+        if (cnt > 1) teaTri(q, d, tMin, aw + 1, tH, triH, bcH);
+        if (cnt > 2) teaTri(q, d, tMin, aw + 2, tH, triH, bcH);
+        if (cnt > 3) teaTri(q, d, tMin, aw + 3, tH, triH, bcH);
+        ni = ni + 1;                                  // 当たり：節なら左の子、葉なら次へ
+      }
     }
   }
   return triH >= 0;
