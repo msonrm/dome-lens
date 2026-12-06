@@ -120,10 +120,13 @@ export function buildTeapot(): TeapotTex {
 export const TEAPOT_GLSL = `
 uniform highp sampler2D uTeaNode, uTeaTri;
 uniform int uTeaNodeN;       // BVH の節の数
+uniform int uTeaTriN;        // 三角形の数
+uniform bool uTeaBrute;      // 確認用：BVH を使わず全部の三角形を調べる
 uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線
 uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い）
 uniform int uTeaLights;     // 0 1 灯（部屋の光）、1 3 灯（見る人に固定：正面・補助・輪郭）
-vec4 teaTex(sampler2D s, int i){ return texelFetch(s, ivec2(i % ${TEA_TEX_W}, i / ${TEA_TEX_W}), 0); }
+// 横 1024 のテクスチャの i 番目。割り算と余りは使わずビット演算で（一部のスマホの GPU は大きな整数の割り算がずれる）
+vec4 teaTex(sampler2D s, int i){ return texelFetch(s, ivec2(i & ${TEA_TEX_W - 1}, i >> ${Math.log2(TEA_TEX_W)}), 0); }
 // 三角形 tri と光線の交差（Möller–Trumbore）。tMin より先で tBest より手前に当たれば更新する。
 // ループの中で continue / break を使わない（一部のスマホの GPU のドライバで、入れ子のループの continue が誤る）
 void teaTri(vec3 q, vec3 d, float tMin, int tri, inout float tBest, inout int triBest, inout vec2 bcBest){
@@ -147,6 +150,13 @@ bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, 
   vec3 sg = vec3(greaterThanEqual(d, vec3(0.0))) * 2.0 - 1.0;
   vec3 id = sg / max(abs(d), vec3(1e-7));
   tH = tMax; triH = -1; bcH = vec2(0.0);
+  if (uTeaBrute) {
+    for (int k = 0; k < 8192; k++) {
+      if (k >= uTeaTriN) break;
+      teaTri(q, d, tMin, k, tH, triH, bcH);
+    }
+    return triH >= 0;
+  }
   int ni = 0;
   for (int it = 0; it < 8192; it++) {
     if (ni >= uTeaNodeN) break;
