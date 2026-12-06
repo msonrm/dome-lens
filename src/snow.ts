@@ -41,6 +41,12 @@ export class SnowGlobe {
   pos = new Float32Array(SNOW_MAX * 4);     // x, y, z, 粒ごとの乱数
   vel = new Float32Array(SNOW_MAX * 3);
   settled = new Uint8Array(SNOW_MAX);
+  // 撹拌で舞い上がる途中の粒：積もっていた所から目標の位置へ、上下の軸まわりに回り込みながら進む。
+  // 小球の z 軸まわりの円柱座標で (半径, 角度, 高さ) を出発点から目標へ移す
+  launching = new Uint8Array(SNOW_MAX);
+  private l0 = new Float32Array(SNOW_MAX * 4);   // 出発点の半径・角度・高さ、目標の半径
+  private l1 = new Float32Array(SNOW_MAX * 4);   // 角度の変化、目標の高さ、かかる時間、0
+  private lt = new Float32Array(SNOW_MAX);       // 出発してからの時間（負の間は出発待ち）
   cell = new Int32Array(SNOW_MAX);
   H = new Float32Array(SNOW_GRID * SNOW_GRID);   // 積もった量（粒の数をならした重み）
   hDirty = true;
@@ -69,7 +75,7 @@ export class SnowGlobe {
       this.vel.set([0, 0, 0], i * 3);
       this.settle(i);
     }
-    for (let i = n; i < this.n; i++) if (this.settled[i]) this.unsettle(i);
+    for (let i = n; i < this.n; i++) { if (this.settled[i]) this.unsettle(i); this.launching[i] = 0; }
     this.n = n;
   }
 
@@ -93,23 +99,42 @@ export class SnowGlobe {
   }
   private unsettle(i: number) { this.settled[i] = 0; this.deposit(this.cell[i], -1); }
 
-  /** 撹拌：積もった粒を強さ s（0〜1）の割合で舞い上げ、水に渦と乱れを起こす。up は小球の座標での上 */
+  /** 水の中（地面・屋根より上、ガラスの内側、高さ zMax まで）に均一にばらけた点 */
+  private randTarget(zMax: number): V3 {
+    for (let k = 0; k < 200; k++) {
+      const x = (Math.random() * 2 - 1) * 0.92, y = (Math.random() * 2 - 1) * 0.92;
+      const z = S.G + Math.random() * (zMax - S.G);
+      if (x * x + y * y + z * z > 0.92 * 0.92) continue;
+      if (z < topZ(x, y) + 0.04) continue;
+      return [x, y, z];
+    }
+    return [0.5, 0, S.G + 0.1];
+  }
+
+  /**
+   * 撹拌：強さ s（0〜1）の割合の粒を舞い上げる。舞い上がる高さの上限も s に応じる（軽く触れると地面近くで舞う）。
+   * 粒ごとに水の中の目標の位置を選び、少しずつ時間をずらして、回り込みながらふわっと向かう。着いたら降り始める
+   */
   stir(s: number, up: V3, all = false) {
     s = Math.max(0, Math.min(1, s));
-    const a = Math.random() * Math.PI * 2;
-    // 渦は主に上下の軸まわり、少し傾ける
-    const ax: V3 = [up[0] + 0.5 * Math.cos(a), up[1] + 0.5 * Math.sin(a), up[2]];
-    const sg = Math.random() < 0.5 ? -1 : 1;
-    for (let k = 0; k < 3; k++) this.omega[k] += ax[k] * 2.2 * s * sg;
-    this.turb = Math.min(1.2, this.turb + 0.7 * s);
+    const zMax = S.G + (0.92 - S.G) * (0.25 + 0.75 * s);
+    const dir = Math.random() < 0.5 ? -1 : 1;     // 渦の向き（1 回の撹拌ではそろえる）
+    for (let k = 0; k < 3; k++) this.omega[k] += up[k] * 0.5 * s * dir;
+    this.turb = Math.min(0.6, this.turb + 0.2 * s);
     for (let i = 0; i < this.n; i++) {
-      if (!this.settled[i] || (!all && Math.random() > s)) continue;
-      this.unsettle(i);
-      const p = i * 4, v = i * 3, k = 0.35 + 0.65 * Math.random();
-      this.pos[p] += up[0] * 0.02; this.pos[p + 1] += up[1] * 0.02; this.pos[p + 2] += up[2] * 0.02;
-      this.vel[v] = up[0] * k * s + (Math.random() - 0.5) * 0.5 * s;
-      this.vel[v + 1] = up[1] * k * s + (Math.random() - 0.5) * 0.5 * s;
-      this.vel[v + 2] = up[2] * k * s + (Math.random() - 0.5) * 0.5 * s;
+      if (!all && Math.random() > s) continue;
+      if (this.settled[i]) this.unsettle(i);
+      const p = i * 4;
+      const x = this.pos[p], y = this.pos[p + 1], z = this.pos[p + 2];
+      const [tx, ty, tz] = this.randTarget(zMax);
+      const rs = Math.hypot(x, y), as = Math.atan2(y, x), rt = Math.hypot(tx, ty), at = Math.atan2(ty, tx);
+      let da = at - as; da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI;
+      da += dir * (0.4 + 0.9 * Math.random()) * s;   // 渦に巻かれて回り込む分
+      const dist = Math.hypot(tx - x, ty - y, tz - z);
+      this.l0.set([rs, as, z, rt], p);
+      this.l1.set([da, tz, 0.9 + 0.8 * dist + 0.4 * Math.random(), 0], p);
+      this.lt[i] = -Math.random() * 0.4;
+      this.launching[i] = 1;
     }
     this.sinceStir = 0;
   }
@@ -122,6 +147,22 @@ export class SnowGlobe {
     for (let i = 0; i < this.n; i++) {
       if (this.settled[i]) continue;
       const p = i * 4, v = i * 3;
+      if (this.launching[i]) {
+        // 舞い上がる途中：出だしは速く、目標に近づくほどゆっくり（高さは少し早めに上がる）
+        this.lt[i] += dt;
+        if (this.lt[i] < 0) continue;
+        const tau = Math.min(1, this.lt[i] / this.l1[p + 2]);
+        const e = 1 - (1 - tau) ** 3, eh = 1 - (1 - tau) ** 4;
+        const r = this.l0[p] + (this.l0[p + 3] - this.l0[p]) * e;
+        const a = this.l0[p + 1] + this.l1[p] * e;
+        const nx = r * Math.cos(a), ny = r * Math.sin(a), nz = this.l0[p + 2] + (this.l1[p + 1] - this.l0[p + 2]) * eh;
+        // 速さも残しておく（着いたときに、降る動きへなめらかにつなぐ）
+        const k = 1 / Math.max(dt, 1e-4);
+        this.vel[v] = (nx - this.pos[p]) * k; this.vel[v + 1] = (ny - this.pos[p + 1]) * k; this.vel[v + 2] = (nz - this.pos[p + 2]) * k;
+        this.pos[p] = nx; this.pos[p + 1] = ny; this.pos[p + 2] = nz;
+        if (tau >= 1) this.launching[i] = 0;
+        continue;
+      }
       let x = this.pos[p], y = this.pos[p + 1], z = this.pos[p + 2];
       const seed = this.pos[p + 3];
       // 水の流れ：渦（ω × r）と乱れ。粒ごとに落ちる速さを少し変え、ゆらゆら揺らす
