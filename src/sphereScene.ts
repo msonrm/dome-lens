@@ -276,9 +276,10 @@ vec3 wallShade(vec3 W, vec3 L){
     // 星は自ら光るので、照明や影は付けない
     vec3 q = normalize(W - C);
     vec4 st = texture(uStars, vec3(dot(q, uEqX), dot(q, uEqY), dot(q, uEqZ)));
-    vec3 col = vec3(0.010, 0.013, 0.030) + st.rgb * 1.6;
-    if (uStarLines) col += vec3(0.25, 0.42, 0.80) * st.a * 0.40;
-    return col;
+    vec3 col = vec3(0.010, 0.013, 0.030);
+    // 星座線：縮小表示で薄まるので持ち上げる。星はその上に重ねる
+    if (uStarLines) col = mix(col, vec3(0.30, 0.48, 0.95), min(1.0, st.a * 2.2) * 0.38);
+    return col + st.rgb * 1.6;
   }
   vec3 n = normalize(C - W);            // 内側向きの法線
   vec3 wall = vec3(0.80, 0.78, 0.74);
