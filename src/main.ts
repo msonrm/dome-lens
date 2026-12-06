@@ -40,7 +40,8 @@ catch (e) { hint.textContent = "WebGL2 が使えないため表示できませ�
 let W = 0, H = 0;
 function resize() {
   W = window.innerWidth; H = window.innerHeight;
-  renderer.resize(W, H, window.devicePixelRatio || 1);
+  // ティーポットは光線を三角形の集まりに当てるので重い。縦横 0.75 倍の解像度で描いて拡大する（画素数は約半分）
+  renderer.resize(W, H, (window.devicePixelRatio || 1) * (A.ball === "teapot" ? 0.75 : 1));
   ensureCal();
   placeRing();
 }
@@ -492,7 +493,7 @@ $<HTMLSelectElement>("ballType").addEventListener("change", e => {
   rollA.x = rollA.y = rollAv.x = rollAv.y = rollBv.x = rollBv.y = 0; skyPsi = skyPsiV = 0; compV = 0;
   rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
   if (A.ball === "sky") skyDirty = true;
-  updateCamera();
+  updateCamera(); resize();
   sync(); saveAll();
 });
 $("bStarLines").onclick = () => { ball().starLines = !ball().starLines; sync(); saveAll(); };
