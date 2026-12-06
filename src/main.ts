@@ -9,6 +9,7 @@ import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
 import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
 import { makeStarCube, eqAxesInDevice } from "./stars";
+import { SnowGlobe, SNOW_GRID, SNOW_BINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -19,8 +20,8 @@ const ST: Store = loadStore();
 const A = ST.app;
 let dome: DomeProfile = ST.domes.find(d => d.id === A.domeId)!;
 const ball = (): BallCommon => ST.balls[A.ball];
-/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体 */
-const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6 })[A.ball];
+/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム */
+const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7 })[A.ball];
 let saveTimer = 0;
 const saveAll = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveStore(ST), 200); };
 
@@ -31,7 +32,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
-    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines"]); }
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowH", "uTime"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -124,6 +125,8 @@ wires.onImpulse = (d, omega) => {
   const w = omega * dome.wireGain * (dome.wireInvert ? -1 : 1);
   const ax = -d.y * w, ay = d.x * w;
   const mode = (ball() as BallCommon).touch;
+  // スノードーム：触れた強さに応じて雪が舞う（揺れて雪が舞う／雪が舞う）
+  if (A.ball === "snow" && mode !== "none") snowStir(Math.min(1, Math.max(0.3, Math.abs(w) / 4)));
   if (mode === "spin") { rollBv.x += ax; rollBv.y += ay; }
   else if (mode === "sky") skyPsiV += d.x * w;           // 天球：手前側がタップの左右へ動く向きに回す
   else if (mode === "wobble") { rollAv.x += ax; rollAv.y += ay; }
@@ -164,13 +167,13 @@ const RANGES: [string, Scope, number, string][] = [
   ["ratio", "ball", 2, "×"], ["lat", "ball", -1, "°"], ["spd", "ball", -1, "°/s"], ["followTau", "ball", -1, "秒"],
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
-  ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""],
+  ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"],
   ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
 const SELECTS: [string, Scope, boolean][] = [
   ["n2", "dome", true], ["pat", "ball", true], ["wallPat", "ball", true], ["polyKind", "ball", true], ["polyColor", "ball", true],
-  ["rdRes", "ball", true], ["rdVary", "ball", true], ["skyMode", "ball", false], ["touch", "ball", false], ["sensorRot", "app", false],
+  ["rdRes", "ball", true], ["rdVary", "ball", true], ["skyMode", "ball", false], ["touch", "ball", false], ["sensorRot", "app", false], ["snowN", "ball", true],
 ];
 const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   pattern: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
@@ -178,6 +181,7 @@ const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   poly: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
   sky: [["sky", "地平面を保って回る"], ["none", "動かない"]],
   mirror: [["none", "動かない"]],
+  snow: [["wobble", "揺れて雪が舞う"], ["stir", "雪が舞う"], ["none", "動かない"]],
 };
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
@@ -286,6 +290,51 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
   }
   gl.activeTexture(gl.TEXTURE0);
   return faces.length;
+}
+
+// ---------- スノードーム ----------
+let snow: SnowGlobe | null = null;
+let snowUp: V3 = [0, 0, 1];               // 小球の座標での本当の上
+let snowPosTex: WebGLTexture | null = null, snowHTex: WebGLTexture | null = null, snowCellTex: WebGLTexture | null = null;
+const snowHBuf = new Uint8Array(SNOW_GRID * SNOW_GRID);
+function snowStir(s: number) { snow?.stir(s, snowUp); }
+$("bSnowStir").onclick = () => snowStir(1);
+/** 雪の粒・積雪・升目のテクスチャを送る（粒は 5 番、積雪は 6 番、升目は 7 番） */
+function updateSnowTextures(gl: WebGL2RenderingContext, sg: SnowGlobe) {
+  if (!snowPosTex) {
+    snowPosTex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, snowPosTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SNOW_LIST_W, SNOW_LIST_H, 0, gl.RGBA, gl.FLOAT, null);
+    snowCellTex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, snowCellTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    snowHTex = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, snowHTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, SNOW_GRID, SNOW_GRID, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    sg.hDirty = true;
+  }
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.activeTexture(gl.TEXTURE5);
+  gl.bindTexture(gl.TEXTURE_2D, snowPosTex);
+  const rows = Math.ceil(sg.listLen / SNOW_LIST_W);
+  if (rows > 0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_LIST_W, rows, gl.RGBA, gl.FLOAT, sg.packed, 0);
+  gl.activeTexture(gl.TEXTURE7);
+  gl.bindTexture(gl.TEXTURE_2D, snowCellTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SNOW_BINS, SNOW_BINS, 0, gl.RGBA, gl.FLOAT, sg.cells);
+  gl.activeTexture(gl.TEXTURE6);
+  gl.bindTexture(gl.TEXTURE_2D, snowHTex);
+  if (sg.hDirty) { sg.heightBytes(snowHBuf); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_GRID, SNOW_GRID, gl.RED, gl.UNSIGNED_BYTE, snowHBuf); }
+  gl.activeTexture(gl.TEXTURE0);
 }
 
 // ---------- チューリングパターン ----------
@@ -547,6 +596,17 @@ function frame(now: number) {
     const wob = (v: Vec3) => ap(rotateByVec(v, rollA.x, rollA.y));
     bx = wob(xb); by = wob(yb); bz = wob(zb);
   }
+  if (A.ball === "snow") {
+    // スノードーム：家ごとゆっくり回す（自転の速さ）。雪は小球の座標で動かす
+    bx = rotateAbout(bx, bz, lon); by = rotateAbout(by, bz, lon);
+    snowUp = [dot(zb, bx), dot(zb, by), dot(zb, bz)];
+    const sb = ST.balls.snow;
+    if (!snow) snow = new SnowGlobe(sb.snowN);
+    if (snow.n !== sb.snowN) snow.setCount(sb.snowN);
+    if (sb.snowEvery > 0 && snow.sinceStir > sb.snowEvery) snow.stir(1, snowUp);
+    // 見る向き（画面の奥、端末の −z）を小球の座標で
+    snow.step(dt, snowUp, sb.snowFall, [-bx.z, -by.z, -bz.z]);
+  }
   xb = bx; yb = by;
   const zbR = bz;
   if (!lightSm) lightSm = lightTarget;
@@ -594,7 +654,7 @@ function frame(now: number) {
     gl.uniform1i(u.uBallPat, ballPat());
     gl.uniform1i(u.uWallPat, ball().wallPat);
     gl.uniform1i(u.uWireN, wires.pads.length || 5);   // 登録した線の本数（未登録なら 5 本）
-    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : 1.0);   // 天球は半透明なので影は薄く
+    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : ballPat() === 7 ? 0.45 : 1.0);   // 天球とスノードームは透けるので影は薄く
     if (ballPat() === 5 && sky) {
       const flat = (vs: number[][]) => new Float32Array(vs.flat());
       gl.uniform3fv(u.uBodyDir, flat(sky.bodies.map(b => b.dir)));
@@ -646,6 +706,12 @@ function frame(now: number) {
       gl.uniform1f(u.uPolyAlpha, ST.balls.poly.polyAlpha);
       gl.uniform1i(u.uPolyColor, ST.balls.poly.polyColor);
       gl.uniform1i(u.uPolyGen, POLYS[Math.max(0, Math.min(POLYS.length - 1, ST.balls.poly.polyKind))].general ? 1 : 0);
+    }
+    if (ballPat() === 7 && snow) {
+      updateSnowTextures(gl, snow);
+      gl.uniform1i(u.uSnowP, 5); gl.uniform1i(u.uSnowH, 6); gl.uniform1i(u.uSnowCell, 7);
+      gl.uniform3f(u.uSnowE1, ...snow.e1); gl.uniform3f(u.uSnowE2, ...snow.e2);
+      gl.uniform1f(u.uTime, (now / 1000) % 1000);
     }
     if (field) {
       gl.activeTexture(gl.TEXTURE1);

@@ -9,6 +9,7 @@
 // 座標はすべて端末の座標系（mm、x 右・y 上・z 手前）。
 
 import { CUBE_GLSL } from "./rd";
+import { SNOW_GLSL } from "./snow";
 
 export const SPHERE_FS = `#version 300 es
 precision highp float;
@@ -19,7 +20,7 @@ uniform float uR, uCz, uZb;
 uniform float uInnerR;
 uniform vec3 uBx, uBy, uBz;          // 小球の座標軸（端末座標）。uBz が重力と逆の「上」
 uniform float uLat, uLon;            // 模様の向き：上に来る緯度、経度（自転）
-uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体
+uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム
 // 多面体：面の平面（外接球の半径 1 の多面体の座標。1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
 uniform highp sampler2D uPoly; uniform int uPolyN;
 uniform float uPolyAlpha;            // 面の不透明度（0 で辺だけ、1 で不透明）
@@ -563,6 +564,8 @@ vec3 polyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   return col;
 }
 
+${SNOW_GLSL}
+
 void main(){
   // 見立て：薄いガラスの殻の中が空気で満たされている。
   // 実物のドームでの屈折は「どの画素に届くか」にだけ効かせ、色を決める視線は目からまっすぐ進める。
@@ -575,6 +578,7 @@ void main(){
   vec3 col;
   if (uBallPat == 5) { o = vec4(skyRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 6) { o = vec4(polyRender(ro, rd, L, V), 1.0); return; }
+  if (uBallPat == 7) { o = vec4(snowRender(ro, rd, L, V), 1.0); return; }
 
   vec2 hb = hitSphere(ro, rd, C, uInnerR);
   if (hb.x > 0.0) {

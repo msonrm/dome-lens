@@ -83,6 +83,7 @@
         <option value="mirror">鏡面球</option>
         <option value="sky">天球</option>
         <option value="poly">多面体</option>
+        <option value="snow">スノードーム</option>
       </select>
     </div>
 
@@ -105,12 +106,27 @@
       <div class="hint">外接球が小球の大きさになります。塗り分けは、正多面体・半正多面体では面の形ごと、星型正多面体では向かい合う面の組ごと、複合多面体では成分ごとです。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。星型・複合では、面どうしが貫き合う線も細く描きます。</div>
     </div>
 
+    <div data-ball="snow">
+      <div class="row">
+        <button id="bSnowStir">撹拌する</button>
+        <span class="lbl">雪の量</span>
+        <select id="snowN">
+          <option value="200">少なめ</option>
+          <option value="400">普通</option>
+          <option value="700">多め</option>
+        </select>
+      </div>
+      <label class="s">落ちる速さ<input id="snowFall" type="range" min="0.02" max="0.3" step="0.01"><output></output></label>
+      <label class="s">撹拌の間隔<input id="snowEvery" type="range" min="0" max="180" step="5"><output></output></label>
+      <div class="hint">ガラス球の中に家があり、雪が舞って地面と屋根に積もります。撹拌の間隔ごと（0 でしない）と、タッチ領域に触れたときに雪が舞い上がります。雪は本当の重力の向きに落ちるので、小球が揺れると斜めに流れます。自転の速さで家ごとゆっくり回ります。</div>
+    </div>
+
     <label class="s">小球の大きさ<input id="ratio" type="range" min="0.2" max="0.92" step="0.01"><output></output></label>
     <label class="s" data-ball="pattern poly">上に来る緯度<input id="lat" type="range" min="-90" max="90" step="1"><output></output></label>
-    <label class="s" data-ball="pattern rd poly">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
-    <label class="s" data-ball="pattern rd poly">小球の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
-    <div class="hint" data-ball="pattern rd poly">小球の追従＝傾きセンサー使用中にスマホを水平に回したとき、小球が追いつくまでの時間。</div>
-    <label class="s" data-ball="pattern rd poly sky">触れたとき<select id="touch"></select><span></span></label>
+    <label class="s" data-ball="pattern rd poly snow">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
+    <label class="s" data-ball="pattern rd poly snow">小球の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
+    <div class="hint" data-ball="pattern rd poly snow">小球の追従＝傾きセンサー使用中にスマホを水平に回したとき、小球が追いつくまでの時間。</div>
+    <label class="s" data-ball="pattern rd poly sky snow">触れたとき<select id="touch"></select><span></span></label>
     <label class="s">内壁<select id="wallPat">
       <option value="0">無地</option>
       <option value="1">方眼</option>

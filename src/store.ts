@@ -3,7 +3,7 @@
 // 3 つの範囲に分けて端末に保存する。
 // - アプリ全体：光、見る距離、センサーの向き、パネルの位置
 // - ドームごと：寸法と素材、画面上の位置、タッチ領域（金属線）の登録
-// - 小球の種類ごと（球体内部）：大きさ・向き・触れたときの動き・内壁の模様と、種類ごとの見た目
+// - 小球の種類ごと（球体内部）：大きさ・向き・触れたときの動き・内壁の模様と、種類ごとの見た目（スノードームの雪など）
 //   （鏡面球はインカメラの位置・画角・左右の向きも）
 // 値を変えるたびに丸ごと保存する。以前の保存値（domeLens.v1 / domeLens.sphere.v1）は最初の 1 回だけ引き継ぐ。
 
@@ -30,9 +30,9 @@ export interface DomeProfile extends OpticsParams {
   wireGain: number;       // 回す強さ
 }
 
-export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly";
-/** 触れたときの動き：揺れて戻る／回ったまま／地平面を保って回る（天球）／なし */
-export type TouchMode = "wobble" | "spin" | "sky" | "none";
+export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow";
+/** 触れたときの動き：揺れて戻る／回ったまま／地平面を保って回る（天球）／雪が舞う（スノードーム）／なし */
+export type TouchMode = "wobble" | "spin" | "sky" | "stir" | "none";
 
 export interface BallCommon {
   ratio: number;          // 小球の大きさ（外殻の半径に対する比）
@@ -57,7 +57,9 @@ export interface MirrorBall extends BallCommon {
 }
 export interface SkyBall extends BallCommon { skyMode: "now" | "set"; skyTime: string; belowDark: number }
 export interface PolyBall extends BallCommon { polyKind: number; polyColor: number; polyAlpha: number }
-export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall }
+/** スノードーム：雪の粒の数、落ちる速さ（小球の半径/秒）、ひとりでに撹拌する間隔（秒、0 でしない） */
+export interface SnowBall extends BallCommon { snowN: number; snowFall: number; snowEvery: number }
+export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
 
@@ -82,6 +84,7 @@ function defaults(): Store {
       mirror: { ...common({ touch: "none" }), spread: 2.0, camSat: 1.0, camX: 0, camY: 50, fxRatio: 0.57, flipX: false },
       sky: { ...common({ touch: "sky" }), skyMode: "now", skyTime: "", belowDark: 0.75 },
       poly: { ...common(), polyKind: 15, polyColor: 0, polyAlpha: 1 },
+      snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 400, snowFall: 0.08, snowEvery: 40 },
     },
   };
 }
