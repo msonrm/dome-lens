@@ -9,7 +9,7 @@ import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
 import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
 import { makeStarCube, eqAxesInDevice } from "./stars";
-import { SnowGlobe, SNOW_GRID, SNOW_BINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
+import { SnowGlobe, SNOW_BINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -32,7 +32,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
-    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowH", "uTime"]); }
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowS", "uSnowSCell", "uTime"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -295,45 +295,54 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
 // ---------- スノードーム ----------
 let snow: SnowGlobe | null = null;
 let snowUp: V3 = [0, 0, 1];               // 小球の座標での本当の上
-let snowPosTex: WebGLTexture | null = null, snowHTex: WebGLTexture | null = null, snowCellTex: WebGLTexture | null = null;
-const snowHBuf = new Uint8Array(SNOW_GRID * SNOW_GRID * 2);
+let snowPosTex: WebGLTexture | null = null, snowCellTex: WebGLTexture | null = null;
+let snowSTex: WebGLTexture | null = null, snowSCellTex: WebGLTexture | null = null;
 function snowStir(s: number) { snow?.stir(s, snowUp); }
 $("bSnowStir").onclick = () => snowStir(1);
-/** 雪の粒・積雪・升目のテクスチャを送る（粒は 5 番、積雪は 6 番、升目は 7 番） */
+/** RGBA32F のデータテクスチャを作る（texelFetch で読むので補間なし） */
+function dataTex(gl: WebGL2RenderingContext, unit: number, w: number, h: number): WebGLTexture {
+  const t = gl.createTexture()!;
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, null);
+  return t;
+}
+/** 雪のテクスチャを送る：舞っている粒（5 番）とその升目（7 番）、積もった粒（6 番）とその升目（8 番） */
 function updateSnowTextures(gl: WebGL2RenderingContext, sg: SnowGlobe) {
   if (!snowPosTex) {
-    snowPosTex = gl.createTexture()!;
-    gl.activeTexture(gl.TEXTURE5);
-    gl.bindTexture(gl.TEXTURE_2D, snowPosTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SNOW_LIST_W, SNOW_LIST_H, 0, gl.RGBA, gl.FLOAT, null);
-    snowCellTex = gl.createTexture()!;
-    gl.activeTexture(gl.TEXTURE7);
-    gl.bindTexture(gl.TEXTURE_2D, snowCellTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    snowHTex = gl.createTexture()!;
-    gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D, snowHTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, SNOW_GRID, SNOW_GRID, 0, gl.RG, gl.UNSIGNED_BYTE, null);
-    sg.hDirty = true;
+    snowPosTex = dataTex(gl, 5, SNOW_LIST_W, SNOW_LIST_H);
+    snowCellTex = dataTex(gl, 7, SNOW_BINS, SNOW_BINS);
+    snowSTex = dataTex(gl, 6, SNOW_LIST_W, SNOW_LIST_H);
+    snowSCellTex = dataTex(gl, 8, SNOW_BINS, SNOW_BINS);
+    sg.sDirty = true;
   }
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.activeTexture(gl.TEXTURE5);
-  gl.bindTexture(gl.TEXTURE_2D, snowPosTex);
-  const rows = Math.ceil(sg.listLen / SNOW_LIST_W);
-  if (rows > 0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_LIST_W, rows, gl.RGBA, gl.FLOAT, sg.packed, 0);
-  gl.activeTexture(gl.TEXTURE7);
-  gl.bindTexture(gl.TEXTURE_2D, snowCellTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SNOW_BINS, SNOW_BINS, 0, gl.RGBA, gl.FLOAT, sg.cells);
-  gl.activeTexture(gl.TEXTURE6);
-  gl.bindTexture(gl.TEXTURE_2D, snowHTex);
-  if (sg.hDirty) { sg.heightBytes(snowHBuf); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_GRID, SNOW_GRID, gl.RG, gl.UNSIGNED_BYTE, snowHBuf); }
+  const send = (unit: number, tex: WebGLTexture | null, data: Float32Array, len: number) => {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const rows = Math.ceil(len / SNOW_LIST_W);
+    if (rows > 0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_LIST_W, rows, gl.RGBA, gl.FLOAT, data, 0);
+  };
+  const cells = (unit: number, tex: WebGLTexture | null, data: Float32Array) => {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_BINS, SNOW_BINS, gl.RGBA, gl.FLOAT, data, 0);
+  };
+  send(5, snowPosTex, sg.packed, sg.listLen);
+  cells(7, snowCellTex, sg.cells);
+  if (sg.sDirty) {
+    sg.binSettled();
+    send(6, snowSTex, sg.sPacked, sg.sLen);
+    cells(8, snowSCellTex, sg.sCells);
+  } else {
+    // 積もった粒が変わらなければ送り直さない（テクスチャの束縛だけ）
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, snowSTex);
+    gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, snowSCellTex);
+  }
+  gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, snowPosTex);
+  gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, snowCellTex);
   gl.activeTexture(gl.TEXTURE0);
 }
 
@@ -709,7 +718,7 @@ function frame(now: number) {
     }
     if (ballPat() === 7 && snow) {
       updateSnowTextures(gl, snow);
-      gl.uniform1i(u.uSnowP, 5); gl.uniform1i(u.uSnowH, 6); gl.uniform1i(u.uSnowCell, 7);
+      gl.uniform1i(u.uSnowP, 5); gl.uniform1i(u.uSnowS, 6); gl.uniform1i(u.uSnowCell, 7); gl.uniform1i(u.uSnowSCell, 8);
       gl.uniform3f(u.uSnowE1, ...snow.e1); gl.uniform3f(u.uSnowE2, ...snow.e2);
       gl.uniform1f(u.uTime, (now / 1000) % 1000);
     }
