@@ -6,8 +6,10 @@ html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px/
 #ui.top { top: 0; bottom: auto; border-top: 0; border-bottom: 1px solid #333; }
 #toolbar { display: flex; flex-direction: column; flex: none; }
 #tabBody { overflow: auto; touch-action: pan-y; padding-bottom: 12px; flex: 1 1 auto; min-height: 0; }
-.tabs { display: flex; gap: 4px; margin: 4px 0 6px; }
-.tabs button { flex: 1; }
+.tabs { display: flex; margin: 6px 0 0; border-bottom: 1px solid #555; }
+.tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: #999; padding: 8px 4px 7px; margin-bottom: -1px; }
+.tabs button.on { background: none; color: #fff; border-bottom-color: #7aa7f0; font-weight: 600; }
+#tabBody { padding-top: 6px; }
 #toolbar .row { flex-wrap: nowrap; }
 #toolbar .row button { padding: 7px 8px; white-space: nowrap; }
 #domeSel { flex: 1 1 auto; min-width: 0; }

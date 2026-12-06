@@ -85,7 +85,7 @@ const s2 = Math.SQRT2;
 const DEFS: { name: string; verts: () => V[] }[] = [
   // 正多面体
   { name: "正四面体", verts: () => [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]] },
-  { name: "立方体（正六面体）", verts: () => al([1, 1, 1]) },
+  { name: "立方体", verts: () => al([1, 1, 1]) },
   { name: "正八面体", verts: () => al([1, 0, 0]) },
   { name: "正十二面体", verts: () => uniq([...al([1, 1, 1]), ...ev([0, 1 / phi, phi])]) },
   { name: "正二十面体", verts: () => ev([0, 1, phi]) },
@@ -96,13 +96,13 @@ const DEFS: { name: string; verts: () => V[] }[] = [
   { name: "切頂八面体", verts: () => al([0, 1, 2]) },
   { name: "斜方立方八面体", verts: () => al([1, 1, 1 + s2]) },
   { name: "斜方切頂立方八面体", verts: () => al([1, 1 + s2, 1 + 2 * s2]) },
-  { name: "変形立方体（ねじれ立方体）", verts: snubCube },
+  { name: "変形立方体", verts: snubCube },
   { name: "二十・十二面体", verts: () => uniq([...al([0, 0, phi]), ...ev([0.5, phi / 2, phi * phi / 2])]) },
   { name: "切頂十二面体", verts: () => ev([0, 1 / phi, 2 + phi], [1 / phi, phi, 2 * phi], [phi, 2, phi + 1]) },
-  { name: "切頂二十面体（サッカーボール）", verts: () => ev([0, 1, 3 * phi], [1, 2 + phi, 2 * phi], [phi, 2, phi ** 3]) },
+  { name: "切頂二十面体", verts: () => ev([0, 1, 3 * phi], [1, 2 + phi, 2 * phi], [phi, 2, phi ** 3]) },
   { name: "斜方二十・十二面体", verts: () => ev([1, 1, phi ** 3], [phi * phi, phi, 2 * phi], [2 + phi, 0, phi * phi]) },
   { name: "斜方切頂二十・十二面体", verts: () => ev([1 / phi, 1 / phi, 3 + phi], [2 / phi, phi, 1 + 2 * phi], [1 / phi, phi * phi, -1 + 3 * phi], [2 * phi - 1, 2, 2 + phi], [phi, 3, 2 * phi]) },
-  { name: "変形十二面体（ねじれ十二面体）", verts: snubDodeca },
+  { name: "変形十二面体", verts: snubDodeca },
 ];
 
 const sub = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -232,13 +232,13 @@ const GENERAL: { name: string; group: PolyGroup; faces: () => Face[] }[] = [
   { name: "大十二面体", group: "星型正多面体", faces: () => ringFaces(ICO, 1 / Math.sqrt(5), 1) },
   { name: "大星型十二面体", group: "星型正多面体", faces: () => ringFaces(dod(), dodRing2(), 2) },
   { name: "大二十面体", group: "星型正多面体", faces: greatIcosahedron },
-  { name: "星型八面体（2つの正四面体）", group: "複合多面体", faces: () => compound([TET, TET.map(v => scaleV(v, -1))]) },
+  { name: "星型八面体", group: "複合多面体", faces: () => compound([TET, TET.map(v => scaleV(v, -1))]) },
   { name: "立方体と正八面体", group: "複合多面体", faces: () => compound([CUBE, dualVerts(CUBE)]) },
   { name: "正十二面体と正二十面体", group: "複合多面体", faces: () => compound([DOD_RAW, dualVerts(DOD_RAW)]) },
   { name: "5つの正四面体", group: "複合多面体", faces: () => compound(images(TET, icoRotations())) },
   { name: "5つの立方体", group: "複合多面体", faces: () => compound(images(CUBE, icoRotations())) },
-  { name: "3つの立方体（エッシャー『滝』）", group: "複合多面体", faces: () => compound([0, 1, 2].map(a => rot45(CUBE, a))) },
-  { name: "3つの正八面体（エッシャー『星』）", group: "複合多面体", faces: () => compound([0, 1, 2].map(a => rot45(OCTA, a))) },
+  { name: "3つの立方体", group: "複合多面体", faces: () => compound([0, 1, 2].map(a => rot45(CUBE, a))) },
+  { name: "3つの正八面体", group: "複合多面体", faces: () => compound([0, 1, 2].map(a => rot45(OCTA, a))) },
 ];
 
 let cache: Polyhedron[] | null = null;
