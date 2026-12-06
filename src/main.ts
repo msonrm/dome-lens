@@ -9,6 +9,7 @@ import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
 import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
 import { makeStarCube, eqAxesInDevice } from "./stars";
+import { makeCompassTextures } from "./compass";
 import { SnowGlobe, SNOW_BINS, SNOW_FBINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 
@@ -21,7 +22,7 @@ const A = ST.app;
 let dome: DomeProfile = ST.domes.find(d => d.id === A.domeId)!;
 const ball = (): BallCommon => ST.balls[A.ball];
 /** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム */
-const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7 })[A.ball];
+const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8 })[A.ball];
 let saveTimer = 0;
 const saveAll = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveStore(ST), 200); };
 
@@ -32,7 +33,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
-    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime"]); }
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -121,6 +122,9 @@ const rollA = { x: 0, y: 0 }, rollAv = { x: 0, y: 0 };   // 揺れて戻る（�
 const rollBv = { x: 0, y: 0 };                            // 回ったまま（チューリングパターン）
 let rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 let skyPsi = 0, skyPsiV = 0;                              // 天球：天頂軸まわり
+// 球形コンパス：球の x 軸の方位（度、北から時計回り）と、その速さ（度/秒）。センサーなしでは端末の x 軸を方位 90° とみなす
+let compH = 90, compV = 0;
+let devPrev: number | null = null, devRate = 0;          // 端末の方位（度）と、その変わる速さ（度/秒、ならしたもの）
 wires.onImpulse = (d, omega) => {
   const w = omega * dome.wireGain * (dome.wireInvert ? -1 : 1);
   const ax = -d.y * w, ay = d.x * w;
@@ -128,6 +132,7 @@ wires.onImpulse = (d, omega) => {
   // スノードーム：触れた強さに応じて雪が舞う（揺れて雪が舞う／雪が舞う）
   if (A.ball === "snow" && mode !== "none") snowStir(Math.min(1, Math.max(0.3, Math.abs(w) / 4)));
   if (mode === "spin") { rollBv.x += ax; rollBv.y += ay; }
+  else if (mode === "sky" && A.ball === "compass") compV -= d.x * w * 180 / Math.PI;   // 天球と同じ向きに回す（方位は時計回りが正）
   else if (mode === "sky") skyPsiV += d.x * w;           // 天球：手前側がタップの左右へ動く向きに回す
   else if (mode === "wobble") { rollAv.x += ax; rollAv.y += ay; }
 };
@@ -167,7 +172,7 @@ const RANGES: [string, Scope, number, string][] = [
   ["ratio", "ball", 2, "×"], ["lat", "ball", -1, "°"], ["spd", "ball", -1, "°/s"], ["followTau", "ball", -1, "秒"],
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
-  ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"],
+  ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"], ["compDamp", "ball", 2, ""],
   ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
@@ -182,6 +187,7 @@ const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   sky: [["sky", "回って正しい方位に戻る"], ["none", "動かない"]],
   mirror: [["none", "動かない"]],
   snow: [["wobble", "揺れて雪が舞う"], ["stir", "雪が舞う"], ["none", "動かない"]],
+  compass: [["sky", "回って北に戻る"], ["none", "動かない"]],
 };
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
@@ -293,6 +299,7 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
 }
 
 // ---------- スノードーム ----------
+let compTex: ReturnType<typeof makeCompassTextures> | null = null;
 let snow: SnowGlobe | null = null;
 let snowUp: V3 = [0, 0, 1];               // 小球の座標での本当の上
 let snowPosTex: WebGLTexture | null = null, snowCellTex: WebGLTexture | null = null;
@@ -450,7 +457,7 @@ $("bPanelPos").onclick = () => { A.panelPos = A.panelPos === "top" ? "bottom" : 
 $<HTMLSelectElement>("ballType").addEventListener("change", e => {
   A.ball = (e.target as HTMLSelectElement).value as BallType;
   // 触れて回した向きは種類ごとに持ち越さない
-  rollA.x = rollA.y = rollAv.x = rollAv.y = rollBv.x = rollBv.y = 0; skyPsi = skyPsiV = 0;
+  rollA.x = rollA.y = rollAv.x = rollAv.y = rollBv.x = rollBv.y = 0; skyPsi = skyPsiV = 0; compV = 0;
   rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
   if (A.ball === "sky") skyDirty = true;
   if (A.ball === "mirror") void startCamera(); else stopCamera();
@@ -552,6 +559,20 @@ function orthoTo(v: Vec3, axis: Vec3): Vec3 {
   return norm({ x: v.x - axis.x * k, y: v.y - axis.y * k, z: v.z - axis.z * k });
 }
 
+const wrap180 = (d: number) => ((d % 360) + 540) % 360 - 180;
+/**
+ * 球形コンパスを dt 秒進める。磁石が球を北へ戻す力（ばね）と、液体の抵抗（端末と一緒に回る液体との速さの差に比例）。
+ * housingRate は端末（液体の入れ物）の方位の変わる速さ（度/秒）
+ */
+function stepCompass(dt: number, housingRate: number) {
+  const w0 = 2 * Math.PI * 0.35, zeta = Math.max(0.02, ST.balls.compass.compDamp);
+  const n = Math.max(1, Math.ceil(dt / (1 / 240))), h = dt / n;
+  for (let i = 0; i < n; i++) {
+    compV += (-w0 * w0 * wrap180(compH - 90) - 2 * zeta * w0 * (compV - housingRate)) * h;
+    compH = (compH + compV * h + 360) % 360;
+  }
+}
+
 // 小球の水平方向の向き（x 軸の方位、度）。端末を回すと、その場に留まってからゆっくり追いつく
 let ballHeading: number | null = null;
 // 光の向き（端末座標）。方位センサーの細かい揺れを抑えるために平滑化する
@@ -578,11 +599,20 @@ function frame(now: number) {
   if (sensing) {
     // 小球の向き：端末の x 軸の方位に、時定数 followTau で遅れて追いつく
     const devHeading = bearingOf(orthoTo({ x: 1, y: 0, z: 0 }, target));
+    // 端末の方位の変わる速さ（球形コンパスの液体が球を引きずる）。センサーの細かい揺れはならす
+    if (devPrev !== null && dt > 0) devRate += (wrap180(devHeading - devPrev) / dt - devRate) * (1 - Math.exp(-dt / 0.08));
+    devPrev = devHeading;
     if (ballHeading === null) ballHeading = devHeading;
-    // 天球では小球の x 軸を東に固定する（地平座標にそろえる）。それ以外は端末の向きに遅れて追いつく
-    const goal = ballPat() === 5 ? 90 : devHeading;
-    const diff = ((goal - ballHeading + 540) % 360) - 180;
-    ballHeading = (ballHeading + diff * (1 - Math.exp(-dt / Math.max(0.05, ball().followTau))) + 360) % 360;
+    if (A.ball === "compass") {
+      // 球形コンパス：x 軸を東（方位 90°）へ、ばねと液体の抵抗で揺れながら戻す
+      stepCompass(dt, devRate);
+      ballHeading = compH;
+    } else {
+      // 天球では小球の x 軸を東に固定する（地平座標にそろえる）。それ以外は端末の向きに遅れて追いつく
+      const goal = ballPat() === 5 ? 90 : devHeading;
+      const diff = wrap180(goal - ballHeading);
+      ballHeading = (ballHeading + diff * (1 - Math.exp(-dt / Math.max(0.05, ball().followTau))) + 360) % 360;
+    }
     const hb = ballHeading * Math.PI / 180;
     xb = orthoTo(tilt.toDevice({ x: Math.sin(hb), y: Math.cos(hb), z: 0 }), zb);
     // 光：部屋に固定（方位 lightBearing、高さ lightElev）
@@ -590,8 +620,13 @@ function frame(now: number) {
     lightTarget = norm(tilt.toDevice({ x: Math.sin(B) * Math.cos(le), y: Math.cos(B) * Math.cos(le), z: Math.sin(le) }));
   } else {
     // センサーなし：端末を水平に置いた前提。光は画面上の方向（初期値は左上）から
-    ballHeading = null;
+    ballHeading = null; devPrev = null; devRate = 0;
     xb = orthoTo({ x: 1, y: 0, z: 0 }, zb);
+    if (A.ball === "compass") {
+      // 北を画面の上（端末の x 軸を方位 90°）とみなして、同じように揺れながら戻す
+      stepCompass(dt, 0);
+      xb = rotateAbout(xb, zb, -(compH - 90) * Math.PI / 180);
+    }
     const la = A.lightAz * Math.PI / 180;
     lightTarget = { x: Math.cos(le) * Math.cos(la), y: Math.cos(le) * Math.sin(la), z: Math.sin(le) };
   }
@@ -748,6 +783,13 @@ function frame(now: number) {
       gl.uniform1i(u.uSnowP, 5); gl.uniform1i(u.uSnowS, 6); gl.uniform1i(u.uSnowCell, 7); gl.uniform1i(u.uSnowSCell, 8);
       gl.uniform3f(u.uSnowE1, ...snow.e1); gl.uniform3f(u.uSnowE2, ...snow.e2); gl.uniform3f(u.uSnowEV, ...snow.ev);
       gl.uniform1f(u.uTime, (now / 1000) % 1000);
+    }
+    if (ballPat() === 8) {
+      if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
+      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);
+      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, compTex.cap);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(u.uCompBand, 9); gl.uniform1i(u.uCompCap, 10);
     }
     if (field) {
       gl.activeTexture(gl.TEXTURE1);

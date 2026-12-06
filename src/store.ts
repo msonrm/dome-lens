@@ -31,8 +31,8 @@ export interface DomeProfile extends OpticsParams {
   wireGain: number;       // 回す強さ
 }
 
-export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow";
-/** 触れたときの動き：揺れて戻る／回ったまま／地平面を保って回る（天球）／雪が舞う（スノードーム）／なし */
+export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass";
+/** 触れたときの動き：揺れて戻る／回ったまま／回って方位に戻る（天球・球形コンパス）／雪が舞う（スノードーム）／なし */
 export type TouchMode = "wobble" | "spin" | "sky" | "stir" | "none";
 
 export interface BallCommon {
@@ -60,7 +60,9 @@ export interface SkyBall extends BallCommon { skyMode: "now" | "set"; skyTime: s
 export interface PolyBall extends BallCommon { polyKind: number; polyColor: number; polyAlpha: number }
 /** スノードーム：雪の粒の数、落ちる速さ（小球の半径/秒）、ひとりでに撹拌する間隔（秒、0 でしない） */
 export interface SnowBall extends BallCommon { snowN: number; snowFall: number; snowEvery: number }
-export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall }
+/** 球形コンパス：揺れの減衰（減衰比。小さいほど行き過ぎて長く揺れる） */
+export interface CompassBall extends BallCommon { compDamp: number }
+export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
 
@@ -86,6 +88,7 @@ function defaults(): Store {
       sky: { ...common({ touch: "sky" }), skyMode: "now", skyTime: "", belowDark: 0.75 },
       poly: { ...common(), polyKind: 15, polyColor: 0, polyAlpha: 1 },
       snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 600, snowFall: 0.08, snowEvery: 40 },
+      compass: { ...common({ ratio: 0.75, spd: 0, touch: "sky", wallPat: 0 }), compDamp: 0.25 },
     },
   };
 }

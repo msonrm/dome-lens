@@ -83,6 +83,7 @@
         <option value="sky">天球</option>
         <option value="poly">多面体</option>
         <option value="snow">スノードーム</option>
+        <option value="compass">球形コンパス</option>
       </select>
     </div>
 
@@ -120,12 +121,17 @@
       <div class="hint">ガラス球の中に家があり、雪が舞って地面と屋根に積もります。撹拌の間隔ごと（0 でしない）と、タッチ領域に触れたときに雪が舞い上がります。雪は本当の重力の向きに落ちるので、物体が揺れると斜めに流れます。自転の速さで家ごとゆっくり回ります。</div>
     </div>
 
+    <div data-ball="compass">
+      <label class="s">揺れの止まりやすさ<input id="compDamp" type="range" min="0.05" max="1" step="0.05"><output></output></label>
+      <div class="hint">液体に浮かぶ黒い球に方位の目盛りがあり、傾きセンサー使用中は本当の北を指します（上の面のコンパスローズは上から、赤道の目盛りは横から読めます）。スマホを回すと球は液体に少し引きずられ、行き過ぎて揺れながら北に戻ります。揺れの止まりやすさが小さいほど長く揺れます。センサーを使わないときは、北が画面の上です。</div>
+    </div>
+
     <label class="s">物体の大きさ<input id="ratio" type="range" min="0.2" max="0.92" step="0.01"><output></output></label>
     <label class="s" data-ball="pattern poly">上に来る緯度<input id="lat" type="range" min="-90" max="90" step="1"><output></output></label>
     <label class="s" data-ball="pattern rd poly snow">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
     <label class="s" data-ball="pattern rd poly snow">物体の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
     <div class="hint" data-ball="pattern rd poly snow">物体の追従＝傾きセンサー使用中にスマホを水平に回したとき、物体が追いつくまでの時間。</div>
-    <label class="s" data-ball="pattern rd poly sky snow">触れたとき<select id="touch"></select><span></span></label>
+    <label class="s" data-ball="pattern rd poly sky snow compass">触れたとき<select id="touch"></select><span></span></label>
     <label class="s">内壁<select id="wallPat">
       <option value="0">無地</option>
       <option value="1">方眼</option>
