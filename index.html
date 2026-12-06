@@ -12,162 +12,202 @@
 <div id="touchLayer"></div>
 <button id="show" aria-label="パネルを表示">⚙</button>
 
+<button id="calDone">位置合わせを終える</button>
+
 <div id="ui">
-  <div class="row">
-    <button id="bCal">位置合わせ</button>
-    <button id="bTilt">傾きセンサーを有効にする</button>
-    <button id="bFull">全画面</button>
-    <button id="bHide">隠す</button>
-  </div>
-  <div class="row">
-    <select id="ballPat">
-      <option value="0">小球：経緯線</option>
-      <option value="1">小球：チェッカー</option>
-      <option value="2">小球：無地（陶器）</option>
-      <option value="3">小球：チューリングパターン</option>
-      <option value="4">小球：鏡面球（インカメラの映り込み）</option>
-      <option value="5">小球：天球（東京から見た天体とアスペクト）</option>
-      <option value="6">小球：多面体（正多面体・半正多面体・星型・複合）</option>
-    </select>
-    <select id="wallPat">
-      <option value="0">内壁：無地</option>
-      <option value="1">内壁：方眼</option>
-      <option value="2">内壁：経線（上下端が極）</option>
-      <option value="3">内壁：縦横の格子（上下端・左右端が極の経線）</option>
-      <option value="4">内壁：金属線（縦）</option>
-      <option value="5">内壁：金属線（縦横）</option>
-    </select>
-  </div>
-  <div class="hint" id="hint">薄いガラスの球の中が空気で、中心に小球が浮かんでいる見立てです（実物のドームのレンズ効果は打ち消して描きます）。画面に正対して見る前提で、顔の追跡は使いません。傾きセンサーを有効にすると、小球は重力に対して水平を保ち、光も部屋に固定されます。</div>
-  <div class="hud" id="hud">—</div>
-
-  <details open>
-    <summary>光</summary>
-    <label class="s">光の高さ<input id="lightElev" type="range" min="10" max="89" step="1"><output></output></label>
-    <div id="lightNoSensor">
-      <label class="s">光の方向<input id="lightAz" type="range" min="0" max="355" step="5"><output></output></label>
-      <div class="hint">画面上で光が来る向き（右が 0°、反時計回り。左上が 135°）。</div>
+  <div id="toolbar">
+    <div class="row">
+      <select id="domeSel" aria-label="ドーム"></select>
+      <button id="bTilt">傾きセンサー</button>
+      <button id="bFull">全画面</button>
+      <button id="bPanelPos" aria-label="パネルの位置">⇅</button>
+      <button id="bHide">隠す</button>
     </div>
-    <div id="lightSensor">
-      <label class="s">光の方位<input id="lightBearing" type="range" min="0" max="359" step="1"><output></output></label>
-      <div class="row"><button id="bLightHere">スマホの上端を照明に向けて、ここを押す</button></div>
-      <div class="hint">傾きセンサー使用中は、光は部屋に固定されます（方位は北から時計回り）。部屋の照明にそろえるには、スマホの上端を照明の方へ向けてボタンを押してください。</div>
+    <div class="hud" id="hud">—</div>
+    <div class="tabs" role="tablist">
+      <button data-tab="dome">ドーム</button>
+      <button data-tab="ball">小球</button>
+      <button data-tab="all">全体</button>
     </div>
-  </details>
+  </div>
+  <div id="tabBody">
+  <div class="hint" id="hint"></div>
 
-  <details id="orientPanel" open>
-    <summary>小球</summary>
+  <!-- ============ ドーム（ドームごとに保存） ============ -->
+  <section data-tab="dome">
+    <div class="row">
+      <input id="domeName" type="text" aria-label="ドームの名前">
+      <button id="bDomeAdd">複製して追加</button>
+      <button id="bDomeDel">削除</button>
+    </div>
+    <div class="row"><button id="bCal">位置合わせ</button></div>
+    <div class="hint">位置合わせ：黄色い円をドームの縁に合わせます（1 本指で移動、2 本指で大きさ）。「隠す」を押しても位置合わせは続きます。</div>
+
+    <details open>
+      <summary>寸法と素材</summary>
+      <label class="s">直径<input id="d" type="range" min="10" max="80" step="0.5"><output></output></label>
+      <label class="s">高さ<input id="h" type="range" min="1" max="40" step="0.5"><output></output></label>
+      <label class="s">屈折率<input id="n" type="range" min="1.00" max="1.80" step="0.01"><output></output></label>
+      <div class="hint">1.00 にするとドームなし（画面だけで見る）になります。そのときは底面の層を「空気」、厚みを 0 にしてください。</div>
+      <label class="s">底面の層<select id="n2">
+        <option value="1">空気</option>
+        <option value="1.33">水</option>
+        <option value="1.47">油</option>
+      </select><span></span></label>
+      <label class="s">層の厚み<input id="gap" type="range" min="0" max="2" step="0.05"><output></output></label>
+      <label class="s">カバーガラス<input id="glass" type="range" min="0" max="2" step="0.05"><output></output></label>
+    </details>
+
+    <details>
+      <summary>金属線（弾く・なぞる）</summary>
+      <div class="row">
+        <button id="bTouchDiag">タッチ確認</button>
+        <button id="bWireReg">線を登録</button>
+        <button id="bWireClear">登録を消す</button>
+        <button id="bWireInv">向きを反転</button>
+      </div>
+      <label class="s">回す強さ<input id="wireGain" type="range" min="0.2" max="3" step="0.05"><output></output></label>
+      <div class="info" id="wireInfo"></div>
+      <div class="hint">タッチ確認：画面のどこでタッチが検出されたかを丸で表示します。線に触れたときアルミ箔の位置に丸が出るか確かめてください。線を登録：アルミ箔につながる線に 1 本ずつ触れ（順番・置き場所は自由）、最後に「登録を終える」を押します。登録後は、線に軽く触れて離すと、球の中心から見たその線のアルミ箔の方向へ球を弾きます。続けて別の線に触れると、なぞった向きに回ります。どう動くかは小球の「触れたときの動き」で選びます。操作するときはパネルを「隠す」で閉じてください。</div>
+    </details>
+
+    <details>
+      <summary>インカメラの位置（鏡面球）</summary>
+      <label class="s">カメラ位置 横<input id="camX" type="range" min="-40" max="40" step="0.5"><output></output></label>
+      <label class="s">カメラ位置 縦<input id="camY" type="range" min="0" max="150" step="0.5"><output></output></label>
+      <div class="hint">ドームの中心から見たインカメラの位置（上が＋）。鏡面球で顔が球の中心からずれて映るときに調整してください。</div>
+    </details>
+  </section>
+
+  <!-- ============ 小球（種類ごとに保存） ============ -->
+  <section data-tab="ball">
+    <div class="row">
+      <select id="ballType">
+        <option value="pattern">模様の球</option>
+        <option value="rd">チューリングパターン</option>
+        <option value="mirror">鏡面球（インカメラの映り込み）</option>
+        <option value="sky">天球（東京から見た天体とアスペクト）</option>
+        <option value="poly">多面体（正多面体・半正多面体・星型・複合）</option>
+      </select>
+    </div>
+
+    <div data-ball="pattern" class="row">
+      <select id="pat">
+        <option value="0">経緯線</option>
+        <option value="1">チェッカー</option>
+        <option value="2">無地（陶器）</option>
+      </select>
+    </div>
+
+    <div data-ball="poly">
+      <div class="row"><select id="polyKind"></select></div>
+      <div class="row"><select id="polyColor">
+        <option value="0">塗り分け（面の形／向かい合う面／成分）</option>
+        <option value="1">単色（白磁）</option>
+      </select></div>
+      <label class="s">面の不透明度<input id="polyAlpha" type="range" min="0" max="1" step="0.05"><output></output></label>
+      <div class="hint">外接球が小球の大きさになります。塗り分けは、正多面体・半正多面体では面の形ごと、星型正多面体では向かい合う面の組ごと、複合多面体では成分ごとです。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。星型・複合では、面どうしが貫き合う線も細く描きます。</div>
+    </div>
+
     <label class="s">小球の大きさ<input id="ratio" type="range" min="0.2" max="0.92" step="0.01"><output></output></label>
-    <div id="orientRows">
-    <label class="s">上に来る緯度<input id="lat" type="range" min="-90" max="90" step="1"><output></output></label>
-    <label class="s">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
-    <label class="s">小球の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
-    <div class="hint">小球の追従＝傾きセンサー使用中にスマホを水平に回したとき、小球が追いつくまでの時間。</div>
-    </div>
-  </details>
-
-  <details id="polyPanel">
-    <summary>多面体</summary>
-    <div class="row"><select id="polyKind"></select></div>
-    <div class="row"><select id="polyColor">
-      <option value="0">塗り分け（面の形／向かい合う面／成分）</option>
-      <option value="1">単色（白磁）</option>
-    </select></div>
-    <label class="s">面の不透明度<input id="polyAlpha" type="range" min="0" max="1" step="0.05"><output></output></label>
-    <div class="hint">外接球が小球の大きさになります。塗り分けは、正多面体・半正多面体では面の形ごと、星型正多面体では向かい合う面の組ごと、複合多面体では成分ごとです。向きは「上に来る緯度」と「自転の速さ」で変わります。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。星型・複合では、面どうしが貫き合う線も細く描きます。</div>
-  </details>
-
-  <details id="wirePanel">
-    <summary>金属線（弾く・なぞる）</summary>
-    <div class="row">
-      <button id="bTouchDiag">タッチ確認</button>
-      <button id="bWireReg">線を登録</button>
-      <button id="bWireClear">登録を消す</button>
-      <button id="bWireInv">向きを反転</button>
-    </div>
-    <label class="s">回す強さ<input id="wireGain" type="range" min="0.2" max="3" step="0.05"><output></output></label>
-    <div class="info" id="wireInfo"></div>
-    <div class="hint">タッチ確認：画面のどこでタッチが検出されたかを丸で表示します。線に触れたときアルミ箔の位置に丸が出るか確かめてください。線を登録：アルミ箔につながる線に 1 本ずつ触れ（順番・置き場所は自由）、最後に「登録を終える」を押します。登録後は、線に軽く触れて離すと、球の中心から見たその線のアルミ箔の方向へ球を弾きます。続けて別の線に触れると、なぞった向きに回ります（経緯線・チェッカー・無地・多面体は揺れて戻る、チューリングパターンは回ったまま、天球は地平面を保って回る）。操作するときはパネルを「隠す」で閉じてください。</div>
-  </details>
-
-  <details id="mirrorPanel">
-    <summary>鏡面球</summary>
-    <label class="s">映り込みの広がり<input id="spread" type="range" min="1" max="4" step="0.05"><output></output></label>
-    <label class="s">映像の彩度<input id="camSat" type="range" min="0" max="1" step="0.05"><output></output></label>
-    <label class="s">カメラ位置 横<input id="camX" type="range" min="-40" max="40" step="0.5"><output></output></label>
-    <label class="s">カメラ位置 縦<input id="camY" type="range" min="0" max="150" step="0.5"><output></output></label>
-    <label class="s">カメラの画角<input id="camFov" type="range" min="40" max="120" step="1"><output></output></label>
-    <div class="row"><button id="bFlip">左右反転</button></div>
-    <div class="hint">カメラ位置＝ドームの中心から見たインカメラの位置（上が＋）。画角＝映像の長辺方向の画角。顔が球の中心からずれて映るときはカメラ位置を、頭を動かしたとき映り込みが逆に動くときは左右反転を調整してください。</div>
-    <div class="hint">映り込みの広がり：1 は物理どおり（カメラの映像は球の中央だけ）。大きくすると映像が球の縁まで広がり、エッシャーの自画像のように部屋全体が映った見え方になります。映像の彩度を 0 にすると白黒になります。</div>
-  </details>
-
-  <details id="skyPanel">
-    <summary>天球</summary>
-    <div class="row">
-      <select id="skyMode">
-        <option value="now">現在時刻</option>
-        <option value="set">日時を指定（日本時間）</option>
-      </select>
-      <input id="skyTime" type="datetime-local" step="60">
-      <button id="bSkyNow">今にする</button>
-    </div>
-    <label class="s">地平線下の暗さ<input id="belowDark" type="range" min="0" max="1" step="0.05"><output></output></label>
-    <div class="hint">中心が観測者（東京）。緑の目盛りが地平線の東西南北（赤が北）、金色の帯が黄道（白い目盛りが春分点、30° ごとに十二宮の区切り）、青い線が天の赤道と地軸です。地平線より下の半球は暗く表示します。傾きセンサーを有効にすると、実際の地平線と方角にそろいます。アスペクトの線は 合＝金、六分＝水色、矩＝橙、三分＝青、衝＝赤で、正確な角度に近いほど濃く太くなります（オーブ 8°、太陽・月が絡むと 10°）。</div>
-    <div class="info" id="skyInfo"></div>
-  </details>
-
-  <details id="rdPanel">
-    <summary>チューリングパターン</summary>
-    <div class="row">
-      <button id="bRdReset">種をまき直す</button>
-      <select id="rdRes">
-        <option value="128">模様：大きめ</option>
-        <option value="192">模様：普通</option>
-        <option value="256">模様：細かい</option>
-      </select>
-    </div>
-    <label class="s">進む速さ<input id="rdSteps" type="range" min="0" max="40" step="1"><output></output></label>
-    <div class="row"><span class="lbl">模様 A</span><select id="rdPresetA"></select></div>
-    <label class="s">A 供給率<input id="rdFA" type="range" min="0.005" max="0.09" step="0.0005"><output></output></label>
-    <label class="s">A 除去率<input id="rdKA" type="range" min="0.03" max="0.075" step="0.0005"><output></output></label>
-    <div class="row">
-      <span class="lbl">場所ごとの変化</span>
-      <select id="rdVary">
-        <option value="0">なし（全体が A）</option>
-        <option value="1">あり（A と B を球の上で分ける）</option>
-      </select>
-    </div>
-    <div class="row"><span class="lbl">模様 B</span><select id="rdPresetB"></select></div>
-    <label class="s">B 供給率<input id="rdFB" type="range" min="0.005" max="0.09" step="0.0005"><output></output></label>
-    <label class="s">B 除去率<input id="rdKB" type="range" min="0.03" max="0.075" step="0.0005"><output></output></label>
-    <label class="s">境目の向き<input id="rdAxisTilt" type="range" min="0" max="90" step="1"><output></output></label>
-    <label class="s">移り変わりの幅<input id="rdBlend" type="range" min="0.02" max="1" step="0.01"><output></output></label>
-    <div class="hint">A は球の「軸の＋側」、B は反対側に育ちます。境目の向き 0° は北が A・南が B（上から見ると A ばかり）、90° は境目が真上を通り、上から A と B の両方が見えます。移り変わりの幅を広げると、A から B へ連続的に変化する帯になります。値を変えると、今ある模様がその場で育ち直します。</div>
-  </details>
-
-  <details>
-    <summary>ドームと素材</summary>
-    <label class="s">センサーの向き<select id="sensorRot">
-      <option value="auto">自動</option>
-      <option value="90">自動＋90°</option>
-      <option value="180">自動＋180°</option>
-      <option value="270">自動＋270°</option>
+    <label class="s" data-ball="pattern poly">上に来る緯度<input id="lat" type="range" min="-90" max="90" step="1"><output></output></label>
+    <label class="s" data-ball="pattern rd poly">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
+    <label class="s" data-ball="pattern rd poly">小球の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
+    <div class="hint" data-ball="pattern rd poly">小球の追従＝傾きセンサー使用中にスマホを水平に回したとき、小球が追いつくまでの時間。</div>
+    <label class="s" data-ball="pattern rd poly sky">触れたとき<select id="touch"></select><span></span></label>
+    <label class="s">内壁<select id="wallPat">
+      <option value="0">無地</option>
+      <option value="1">方眼</option>
+      <option value="2">経線（上下端が極）</option>
+      <option value="3">縦横の格子（上下端・左右端が極の経線）</option>
+      <option value="4">金属線（縦）</option>
+      <option value="5">金属線（縦横）</option>
     </select><span></span></label>
-    <div class="hint">傾けたときの小球や光の向きが画面とずれるときに選びます。通常は「自動」。</div>
-    <label class="s">見る距離<input id="D" type="range" min="100" max="800" step="10"><output></output></label>
-    <label class="s">直径<input id="d" type="range" min="10" max="80" step="0.5"><output></output></label>
-    <label class="s">高さ<input id="h" type="range" min="1" max="40" step="0.5"><output></output></label>
-    <label class="s">屈折率<input id="n" type="range" min="1.00" max="1.80" step="0.01"><output></output></label>
-    <div class="hint">1.00 にするとドームなし（画面だけで見る）になります。そのときは底面の層を「空気」、厚みを 0 にしてください。</div>
-    <label class="s">底面の層<select id="n2">
-      <option value="1">空気</option>
-      <option value="1.33">水</option>
-      <option value="1.47">油</option>
-    </select><span></span></label>
-    <label class="s">層の厚み<input id="gap" type="range" min="0" max="2" step="0.05"><output></output></label>
-    <label class="s">カバーガラス<input id="glass" type="range" min="0" max="2" step="0.05"><output></output></label>
-  </details>
+
+    <div data-ball="mirror">
+      <label class="s">映り込みの広がり<input id="spread" type="range" min="1" max="4" step="0.05"><output></output></label>
+      <label class="s">映像の彩度<input id="camSat" type="range" min="0" max="1" step="0.05"><output></output></label>
+      <div class="hint">映り込みの広がり：1 は物理どおり（カメラの映像は球の中央だけ）。大きくすると映像が球の縁まで広がり、エッシャーの自画像のように部屋全体が映った見え方になります。映像の彩度を 0 にすると白黒になります。カメラの位置は「ドーム」、画角と左右反転は「全体」で調整します。</div>
+    </div>
+
+    <div data-ball="sky">
+      <div class="row">
+        <select id="skyMode">
+          <option value="now">現在時刻</option>
+          <option value="set">日時を指定（日本時間）</option>
+        </select>
+        <input id="skyTime" type="datetime-local" step="60">
+        <button id="bSkyNow">今にする</button>
+      </div>
+      <label class="s">地平線下の暗さ<input id="belowDark" type="range" min="0" max="1" step="0.05"><output></output></label>
+      <div class="hint">中心が観測者（東京）。緑の目盛りが地平線の東西南北（赤が北）、金色の帯が黄道（白い目盛りが春分点、30° ごとに十二宮の区切り）、青い線が天の赤道と地軸です。地平線より下の半球は暗く表示します。傾きセンサーを有効にすると、実際の地平線と方角にそろいます。アスペクトの線は 合＝金、六分＝水色、矩＝橙、三分＝青、衝＝赤で、正確な角度に近いほど濃く太くなります（オーブ 8°、太陽・月が絡むと 10°）。</div>
+      <div class="info" id="skyInfo"></div>
+    </div>
+
+    <div data-ball="rd">
+      <div class="row">
+        <button id="bRdReset">種をまき直す</button>
+        <select id="rdRes">
+          <option value="128">模様：大きめ</option>
+          <option value="192">模様：普通</option>
+          <option value="256">模様：細かい</option>
+        </select>
+      </div>
+      <label class="s">進む速さ<input id="rdSteps" type="range" min="0" max="40" step="1"><output></output></label>
+      <div class="row"><span class="lbl">模様 A</span><select id="rdPresetA"></select></div>
+      <label class="s">A 供給率<input id="rdFA" type="range" min="0.005" max="0.09" step="0.0005"><output></output></label>
+      <label class="s">A 除去率<input id="rdKA" type="range" min="0.03" max="0.075" step="0.0005"><output></output></label>
+      <div class="row">
+        <span class="lbl">場所ごとの変化</span>
+        <select id="rdVary">
+          <option value="0">なし（全体が A）</option>
+          <option value="1">あり（A と B を球の上で分ける）</option>
+        </select>
+      </div>
+      <div class="row"><span class="lbl">模様 B</span><select id="rdPresetB"></select></div>
+      <label class="s">B 供給率<input id="rdFB" type="range" min="0.005" max="0.09" step="0.0005"><output></output></label>
+      <label class="s">B 除去率<input id="rdKB" type="range" min="0.03" max="0.075" step="0.0005"><output></output></label>
+      <label class="s">境目の向き<input id="rdAxisTilt" type="range" min="0" max="90" step="1"><output></output></label>
+      <label class="s">移り変わりの幅<input id="rdBlend" type="range" min="0.02" max="1" step="0.01"><output></output></label>
+      <div class="hint">A は球の「軸の＋側」、B は反対側に育ちます。境目の向き 0° は北が A・南が B（上から見ると A ばかり）、90° は境目が真上を通り、上から A と B の両方が見えます。移り変わりの幅を広げると、A から B へ連続的に変化する帯になります。値を変えると、今ある模様がその場で育ち直します。</div>
+    </div>
+  </section>
+
+  <!-- ============ 全体（アプリ全体） ============ -->
+  <section data-tab="all">
+    <details open>
+      <summary>光</summary>
+      <label class="s">光の高さ<input id="lightElev" type="range" min="10" max="89" step="1"><output></output></label>
+      <div id="lightNoSensor">
+        <label class="s">光の方向<input id="lightAz" type="range" min="0" max="355" step="5"><output></output></label>
+        <div class="hint">画面上で光が来る向き（右が 0°、反時計回り。左上が 135°）。</div>
+      </div>
+      <div id="lightSensor">
+        <label class="s">光の方位<input id="lightBearing" type="range" min="0" max="359" step="1"><output></output></label>
+        <div class="row"><button id="bLightHere">スマホの上端を照明に向けて、ここを押す</button></div>
+        <div class="hint">傾きセンサー使用中は、光は部屋に固定されます（方位は北から時計回り）。部屋の照明にそろえるには、スマホの上端を照明の方へ向けてボタンを押してください。</div>
+      </div>
+    </details>
+    <details open>
+      <summary>見え方とセンサー</summary>
+      <label class="s">見る距離<input id="D" type="range" min="100" max="800" step="10"><output></output></label>
+      <label class="s">センサーの向き<select id="sensorRot">
+        <option value="auto">自動</option>
+        <option value="90">自動＋90°</option>
+        <option value="180">自動＋180°</option>
+        <option value="270">自動＋270°</option>
+      </select><span></span></label>
+      <div class="hint">傾けたときの小球や光の向きが画面とずれるときに選びます。通常は「自動」。</div>
+    </details>
+    <details>
+      <summary>インカメラ（鏡面球）</summary>
+      <label class="s">カメラの画角<input id="camFov" type="range" min="40" max="120" step="1"><output></output></label>
+      <div class="row"><button id="bFlip">左右反転</button></div>
+      <div class="hint">画角＝映像の長辺方向の画角。頭を動かしたとき映り込みが逆に動くときは左右反転を切り替えてください。</div>
+    </details>
+    <div class="hint">薄いガラスの球の中が空気で、中心に小球が浮かんでいる見立てです（実物のドームのレンズ効果は打ち消して描きます）。画面に正対して見る前提で、顔の追跡は使いません。傾きセンサーを有効にすると、小球は重力に対して水平を保ち、光も部屋に固定されます。設定は自動で保存されます（ドームの設定はドームごと、小球の設定は種類ごと）。</div>
+  </section>
+  </div>
 </div>
 <script type="module" src="./src/main.ts"></script>
 </body>

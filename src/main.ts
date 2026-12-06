@@ -4,53 +4,24 @@ import { eyeFromAngles, type Vec3 } from "./optics";
 import { Renderer } from "./renderer";
 import { SPHERE_FS } from "./sphereScene";
 import { TiltSensor } from "./level";
-import { load, save, type Settings } from "./settings";
+import { loadStore, saveStore, newDomeId, type Store, type DomeProfile, type BallType, type BallCommon, type TouchMode } from "./store";
 import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
 import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
-import { WireInput, rotateAbout, rotateByVec, type Pad } from "./wires";
+import { WireInput, rotateAbout, rotateByVec } from "./wires";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hint = $("hint");
 
-// ドームの寸法・素材・画面上の位置は表面モードと共通の設定を使う
-const S: Settings = load();
-
-interface PageSettings {
-  ratio: number; ballPat: number; wallPat: number;
-  lat: number; spd: number; lightAz: number; lightElev: number; D: number;
-  lightBearing: number;   // 方位が取れるときの光の方位（北から時計回り、度）
-  followTau: number;      // 端末を水平に回したとき、小球が追いつくまでの時間（秒）
-  // チューリングパターン
-  rdRes: number; rdSteps: number;
-  rdFA: number; rdKA: number; rdFB: number; rdKB: number;
-  rdVary: number; rdAxisTilt: number; rdBlend: number;
-  spread: number;         // 鏡面球の映り込みの広がり
-  camSat: number;         // 映り込む映像の彩度
-  skyMode: "now" | "set"; // 天球：現在時刻か指定日時か
-  skyTime: string;        // 指定日時（日本時間、datetime-local の書式）
-  belowDark: number;      // 地平線より下を暗くする度合い
-  pads: Pad[];            // 金属線につながるパッドの位置（左の線から順）
-  wireInvert: boolean;    // なぞった向きと回る向きを反転
-  wireGain: number;       // 回す強さ
-  sensorRot: string;      // センサーの向きの補正（"auto" か、自動に足す角度）
-  polyKind: number;       // 多面体の種類（polyhedra() の番号）
-  polyColor: number;      // 0 面の形で塗り分け、1 単色
-  polyAlpha: number;      // 面の不透明度
-}
-const PDEF: PageSettings = {
-  ratio: 0.6, ballPat: 0, wallPat: 1, lat: 35, spd: 6, lightAz: 135, lightElev: 55, D: 300, lightBearing: 315, followTau: 3,
-  rdRes: 192, rdSteps: 12, rdFA: 0.029, rdKA: 0.057, rdFB: 0.035, rdKB: 0.065, rdVary: 1, rdAxisTilt: 90, rdBlend: 0.25,
-  spread: 2.0, camSat: 1.0,
-  skyMode: "now", skyTime: "", belowDark: 0.75,
-  pads: [], wireInvert: false, wireGain: 1, sensorRot: "auto",
-  polyKind: 15, polyColor: 0, polyAlpha: 1,
-};
-const PKEY = "domeLens.sphere.v1";
-const P: PageSettings = { ...PDEF };
-try { Object.assign(P, JSON.parse(localStorage.getItem(PKEY) ?? "{}")); } catch { /* 既定値で動く */ }
-if (P.sensorRot === "0") P.sensorRot = "auto";   // 以前の「補正なし」は自動に戻す
-const saveAll = () => { save(S); try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch { /* 無視 */ } };
+// 設定：アプリ全体・ドームごと・小球の種類ごと（自動で保存）
+const ST: Store = loadStore();
+const A = ST.app;
+let dome: DomeProfile = ST.domes.find(d => d.id === A.domeId)!;
+const ball = (): BallCommon => ST.balls[A.ball];
+/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体 */
+const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6 })[A.ball];
+let saveTimer = 0;
+const saveAll = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveStore(ST), 200); };
 
 // ---------- 描画 ----------
 const canvas = $<HTMLCanvasElement>("gl");
@@ -65,17 +36,19 @@ let W = 0, H = 0;
 function resize() {
   W = window.innerWidth; H = window.innerHeight;
   renderer.resize(W, H, window.devicePixelRatio || 1);
-  if (!S.cal) S.cal = { cx: W / 2, cy: H * 0.3, diam: 6.3 * S.d };
+  ensureCal();
   placeRing();
 }
+/** 位置合わせをしていないドームは、画面の上寄りに置いておく */
+function ensureCal() { if (!dome.cal) dome.cal = { cx: W / 2, cy: H * 0.3, diam: 6.3 * dome.d }; }
 window.addEventListener("resize", resize);
-const pxPerMm = () => S.cal!.diam / S.d;
+const pxPerMm = () => dome.cal!.diam / dome.d;
 
 // ---------- 位置合わせ ----------
 const ring = $("ring");
 let calMode = false;
 function placeRing() {
-  const c = S.cal; if (!c) return;
+  const c = dome.cal; if (!c) return;
   ring.style.width = ring.style.height = c.diam + "px";
   ring.style.left = (c.cx - c.diam / 2) + "px"; ring.style.top = (c.cy - c.diam / 2) + "px";
   ring.style.display = calMode ? "block" : "none";
@@ -97,9 +70,9 @@ canvas.addEventListener("pointermove", e => {
   if (!calMode || !pts.has(e.pointerId)) return;
   pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const now = snap();
-  if (last && pts.size <= 2 && S.cal) {
-    S.cal.cx += now.x - last.x; S.cal.cy += now.y - last.y;
-    if (pts.size === 2 && last.dist > 0) S.cal.diam = Math.max(20, S.cal.diam * now.dist / last.dist);
+  if (last && pts.size <= 2 && dome.cal) {
+    dome.cal.cx += now.x - last.x; dome.cal.cy += now.y - last.y;
+    if (pts.size === 2 && last.dist > 0) dome.cal.diam = Math.max(20, dome.cal.diam * now.dist / last.dist);
     placeRing();
   }
   last = now;
@@ -110,7 +83,7 @@ canvas.addEventListener("pointercancel", up);
 
 // ---------- 金属線（なぞって回す） ----------
 const wires = new WireInput();
-wires.pads = P.pads.map(p => ({ ...p }));
+wires.pads = dome.pads.map(p => ({ ...p }));
 let touchDiag = false;
 const touchLayer = $("touchLayer");
 const padEls: HTMLElement[] = [];
@@ -146,11 +119,12 @@ const rollBv = { x: 0, y: 0 };                            // 回ったまま（�
 let rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 let skyPsi = 0, skyPsiV = 0;                              // 天球：天頂軸まわり
 wires.onImpulse = (d, omega) => {
-  const w = omega * P.wireGain * (P.wireInvert ? -1 : 1);
+  const w = omega * dome.wireGain * (dome.wireInvert ? -1 : 1);
   const ax = -d.y * w, ay = d.x * w;
-  if (P.ballPat === 3) { rollBv.x += ax; rollBv.y += ay; }
-  else if (P.ballPat === 5) skyPsiV += d.x * w;           // 天球：手前側がタップの左右へ動く向きに回す
-  else if (P.ballPat !== 4) { rollAv.x += ax; rollAv.y += ay; }
+  const mode = (ball() as BallCommon).touch;
+  if (mode === "spin") { rollBv.x += ax; rollBv.y += ay; }
+  else if (mode === "sky") skyPsiV += d.x * w;           // 天球：手前側がタップの左右へ動く向きに回す
+  else if (mode === "wobble") { rollAv.x += ax; rollAv.y += ay; }
 };
 function onWireTouch(e: PointerEvent) {
   const r = wires.touch(e.clientX, e.clientY, e.timeStamp || performance.now());
@@ -161,40 +135,51 @@ $("bTouchDiag").onclick = () => { touchDiag = !touchDiag; drawPads(); sync(); };
 $("bWireReg").onclick = () => {
   if (wires.registering) {
     wires.registering = false;
-    P.pads = wires.pads.map(p => ({ ...p })); saveAll();
+    dome.pads = wires.pads.map(p => ({ ...p })); saveAll();
     drawPads(); sync(); wireStatus();
     return;
   }
   wires.pads = []; wires.registering = true;
   drawPads(); sync(); wireStatus();
 };
-$("bWireClear").onclick = () => { wires.pads = []; wires.registering = false; P.pads = []; saveAll(); drawPads(); sync(); wireStatus(); };
-$("bWireInv").onclick = () => { P.wireInvert = !P.wireInvert; sync(); saveAll(); };
+$("bWireClear").onclick = () => { wires.pads = []; wires.registering = false; dome.pads = []; saveAll(); drawPads(); sync(); wireStatus(); };
+$("bWireInv").onclick = () => { dome.wireInvert = !dome.wireInvert; sync(); saveAll(); };
 
 // ---------- 傾きセンサー ----------
 const tilt = new TiltSensor();
-tilt.rotation = P.sensorRot === "auto" ? "auto" : parseFloat(P.sensorRot);
+tilt.rotation = A.sensorRot === "auto" ? "auto" : parseFloat(A.sensorRot);
 let tiltOn = false;
 // 小球の「上」：ゆっくり水平に戻る（重力の向きに遅れて追従）
 let ballUp: Vec3 = { x: 0, y: 0, z: 1 };
 
-// ---------- UI ----------
-type SKey = "d" | "h" | "n" | "gap" | "glass" | "camX" | "camY";
-type PKey = "ratio" | "lat" | "spd" | "lightAz" | "lightElev" | "D" | "lightBearing" | "followTau"
-  | "rdSteps" | "rdFA" | "rdKA" | "rdFB" | "rdKB" | "rdAxisTilt" | "rdBlend" | "spread" | "camSat" | "belowDark" | "wireGain" | "polyAlpha";
-const units: Record<string, string> = {
-  d: "mm", h: "mm", n: "", gap: "mm", glass: "mm", camX: "mm", camY: "mm",
-  ratio: "×", lat: "°", spd: "°/s", lightAz: "°", lightElev: "°", D: "mm", lightBearing: "°", followTau: "秒",
-  rdSteps: "/フレーム", rdFA: "", rdKA: "", rdFB: "", rdKB: "", rdAxisTilt: "°", rdBlend: "", spread: "×", camSat: "", belowDark: "", wireGain: "×", polyAlpha: "",
+// ---------- UI：入力と設定の対応 ----------
+type Scope = "app" | "dome" | "ball";
+const target = (sc: Scope) => (sc === "app" ? A : sc === "dome" ? dome : ball()) as unknown as Record<string, unknown>;
+// スライダー：id（＝設定のキー）、範囲、表示の桁数（−1 はそのまま）、単位
+const RANGES: [string, Scope, number, string][] = [
+  ["d", "dome", -1, "mm"], ["h", "dome", -1, "mm"], ["n", "dome", 2, ""], ["gap", "dome", -1, "mm"], ["glass", "dome", -1, "mm"],
+  ["camX", "dome", -1, "mm"], ["camY", "dome", -1, "mm"], ["wireGain", "dome", 2, "×"],
+  ["ratio", "ball", 2, "×"], ["lat", "ball", -1, "°"], ["spd", "ball", -1, "°/s"], ["followTau", "ball", -1, "秒"],
+  ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
+  ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
+  ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""],
+  ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
+];
+// 選択：id（＝設定のキー）、範囲、数値か
+const SELECTS: [string, Scope, boolean][] = [
+  ["n2", "dome", true], ["pat", "ball", true], ["wallPat", "ball", true], ["polyKind", "ball", true], ["polyColor", "ball", true],
+  ["rdRes", "ball", true], ["rdVary", "ball", true], ["skyMode", "ball", false], ["touch", "ball", false], ["sensorRot", "app", false],
+];
+const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
+  pattern: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
+  rd: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
+  poly: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
+  sky: [["sky", "地平面を保って回る"], ["none", "動かない"]],
+  mirror: [["none", "動かない"]],
 };
-const sKeys: SKey[] = ["d", "h", "n", "gap", "glass", "camX", "camY"];
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
 const ratioToFov = (r: number) => Math.round(360 / Math.PI * Math.atan(0.5 / r));
-const pKeys: PKey[] = ["ratio", "lat", "spd", "lightAz", "lightElev", "D", "lightBearing", "followTau",
-  "rdSteps", "rdFA", "rdKA", "rdFB", "rdKB", "rdAxisTilt", "rdBlend", "spread", "camSat", "belowDark", "wireGain", "polyAlpha"];
-const fmt = (k: string, v: number) =>
-  (k === "n" || k === "ratio" || k === "rdBlend" || k === "spread" || k === "camSat" || k === "belowDark" || k === "wireGain" || k === "polyAlpha" ? v.toFixed(2) : k.startsWith("rdF") || k.startsWith("rdK") ? v.toFixed(4) : String(v)) + units[k];
 
 // ---------- 鏡面球に映すインカメラの映像 ----------
 const camVideo = document.createElement("video");
@@ -250,26 +235,18 @@ function dateToJst(d: Date) {
   return j.toISOString().slice(0, 16);
 }
 function skyDate(): Date {
-  if (P.skyMode === "set" && P.skyTime) { const d = jstToDate(P.skyTime); if (!isNaN(d.getTime())) return d; }
+  if (ST.balls.sky.skyMode === "set" && ST.balls.sky.skyTime) { const d = jstToDate(ST.balls.sky.skyTime); if (!isNaN(d.getTime())) return d; }
   return new Date();
 }
 function updateSkyInfo(d: Date) {
   if (!sky) return;
-  const when = `${dateToJst(d).replace("T", " ")}（日本時間）${P.skyMode === "now" ? " 現在" : ""}`;
+  const when = `${dateToJst(d).replace("T", " ")}（日本時間）${ST.balls.sky.skyMode === "now" ? " 現在" : ""}`;
   const bodies = sky.bodies.map(b => `${b.name.padEnd(2, "　")} ${signText(b.lon)}　高度 ${b.alt >= 0 ? " " : ""}${b.alt.toFixed(0)}°`).join("\n");
   const asp = [...sky.aspects].sort((a, b) => a.diff - b.diff)
     .map(a => `${sky!.bodies[a.a].name}–${sky!.bodies[a.b].name} ${a.kind}（ずれ ${a.diff.toFixed(1)}°）`).join("\n");
   $("skyInfo").textContent = `${when}\n\n${bodies}\n\nアスペクト\n${asp || "なし"}`;
 }
-$<HTMLSelectElement>("skyMode").addEventListener("change", e => {
-  P.skyMode = (e.target as HTMLSelectElement).value as "now" | "set";
-  if (P.skyMode === "set" && !P.skyTime) P.skyTime = dateToJst(new Date());
-  skyDirty = true; sync(); saveAll();
-});
-$<HTMLInputElement>("skyTime").addEventListener("input", e => {
-  P.skyTime = (e.target as HTMLInputElement).value; P.skyMode = "set"; skyDirty = true; sync(); saveAll();
-});
-$("bSkyNow").onclick = () => { P.skyMode = "now"; skyDirty = true; sync(); saveAll(); };
+$("bSkyNow").onclick = () => { ST.balls.sky.skyMode = "now"; skyDirty = true; sync(); saveAll(); };
 
 // ---------- 多面体 ----------
 // 面の平面をテクスチャで渡す（1 行目 (法線, 距離)、2 行目 (辺の数, 内側に必要な辺の数, 色番号, 0)、
@@ -282,7 +259,7 @@ let polyTex: WebGLTexture | null = null;
 let polyTexKind = -1;
 const POLY_ROWS = 2 + MAX_EDGES;
 function updatePolyTexture(gl: WebGL2RenderingContext): number {
-  const k = Math.max(0, Math.min(POLYS.length - 1, P.polyKind));
+  const k = Math.max(0, Math.min(POLYS.length - 1, ST.balls.poly.polyKind));
   const faces = POLYS[k].faces;
   if (!polyTex) {
     polyTex = gl.createTexture()!;
@@ -307,14 +284,12 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
   gl.activeTexture(gl.TEXTURE0);
   return faces.length;
 }
-$<HTMLSelectElement>("polyKind").addEventListener("change", e => { P.polyKind = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); });
-$<HTMLSelectElement>("polyColor").addEventListener("change", e => { P.polyColor = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); });
 
 // ---------- チューリングパターン ----------
 let rd: ReactionDiffusion | null = null;
 function ensureRD(): ReactionDiffusion | null {
   if (rd) return rd;
-  try { rd = new ReactionDiffusion(renderer.context, P.rdRes); }
+  try { rd = new ReactionDiffusion(renderer.context, ST.balls.rd.rdRes); }
   catch (e) { hint.textContent = "チューリングパターンを計算できません：" + (e instanceof Error ? e.message : String(e)); }
   return rd;
 }
@@ -324,7 +299,7 @@ for (const id of ["rdPresetA", "rdPresetB"]) {
   sel.addEventListener("change", () => {
     const i = parseInt(sel.value, 10); if (i < 0) return;
     const pr = RD_PRESETS[i];
-    if (id === "rdPresetA") { P.rdFA = pr.f; P.rdKA = pr.k; } else { P.rdFB = pr.f; P.rdKB = pr.k; }
+    if (id === "rdPresetA") { ST.balls.rd.rdFA = pr.f; ST.balls.rd.rdKA = pr.k; } else { ST.balls.rd.rdFB = pr.f; ST.balls.rd.rdKB = pr.k; }
     sync(); saveAll();
   });
 }
@@ -337,71 +312,120 @@ let probeAt = 0;
 function toggle(id: string, on: boolean, onText: string, offText: string) {
   const b = $(id); b.classList.toggle("on", on); b.textContent = on ? onText : offText;
 }
+const show = (el: HTMLElement, on: boolean) => { el.style.display = on ? "" : "none"; };
 function sync() {
-  for (const k of sKeys) { const el = $<HTMLInputElement>(k); el.value = String(S[k]); el.parentElement!.querySelector("output")!.textContent = fmt(k, S[k]); }
-  for (const k of pKeys) { const el = $<HTMLInputElement>(k); el.value = String(P[k]); el.parentElement!.querySelector("output")!.textContent = fmt(k, P[k]); }
-  $<HTMLSelectElement>("n2").value = String(S.n2);
-  $<HTMLSelectElement>("ballPat").value = String(P.ballPat);
-  $<HTMLSelectElement>("wallPat").value = String(P.wallPat);
-  $<HTMLSelectElement>("rdRes").value = String(P.rdRes);
-  $<HTMLSelectElement>("polyKind").value = String(P.polyKind);
-  $<HTMLSelectElement>("polyColor").value = String(P.polyColor);
-  $<HTMLSelectElement>("skyMode").value = P.skyMode;
-  $<HTMLInputElement>("skyTime").value = P.skyMode === "set" ? P.skyTime : dateToJst(new Date());
-  $<HTMLSelectElement>("rdVary").value = String(P.rdVary);
-  $<HTMLSelectElement>("rdPresetA").value = String(presetIndex(P.rdFA, P.rdKA));
-  $<HTMLSelectElement>("rdPresetB").value = String(presetIndex(P.rdFB, P.rdKB));
-  toggle("bTilt", tiltOn, "傾きセンサー 動作中", "傾きセンサーを有効にする");
-  toggle("bFlip", S.flipX, "左右反転 ON", "左右反転 OFF");
-  $<HTMLSelectElement>("sensorRot").value = P.sensorRot;
+  // ドームの一覧と名前
+  const ds = $<HTMLSelectElement>("domeSel");
+  ds.innerHTML = ST.domes.map(d => `<option value="${d.id}"></option>`).join("");
+  ST.domes.forEach((d, i) => { ds.options[i].textContent = d.name; });
+  ds.value = dome.id;
+  const dn = $<HTMLInputElement>("domeName");
+  if (document.activeElement !== dn) dn.value = dome.name;
+  // 小球の種類と、触れたときの動きの選択肢
+  $<HTMLSelectElement>("ballType").value = A.ball;
+  $<HTMLSelectElement>("touch").innerHTML = TOUCH_OPTS[A.ball].map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+  for (const [id, sc, digits, unit] of RANGES) {
+    const v = target(sc)[id];
+    if (typeof v !== "number") continue;
+    const el = $<HTMLInputElement>(id);
+    el.value = String(v);
+    el.parentElement!.querySelector("output")!.textContent = (digits < 0 ? String(v) : v.toFixed(digits)) + unit;
+  }
+  for (const [id, sc] of SELECTS) {
+    const v = target(sc)[id];
+    if (v !== undefined) $<HTMLSelectElement>(id).value = String(v);
+  }
+  const sk = ST.balls.sky;
+  $<HTMLInputElement>("skyTime").value = sk.skyMode === "set" ? sk.skyTime : dateToJst(new Date());
+  const r = ST.balls.rd;
+  $<HTMLSelectElement>("rdPresetA").value = String(presetIndex(r.rdFA, r.rdKA));
+  $<HTMLSelectElement>("rdPresetB").value = String(presetIndex(r.rdFB, r.rdKB));
+  toggle("bTilt", tiltOn, "傾きセンサー 動作中", "傾きセンサー");
+  toggle("bFlip", A.flipX, "左右反転 ON", "左右反転 OFF");
   toggle("bTouchDiag", touchDiag, "タッチ確認 ON", "タッチ確認 OFF");
   toggle("bWireReg", wires.registering, "登録を終える", "線を登録");
-  toggle("bWireInv", P.wireInvert, "向きを反転 ON", "向きを反転 OFF");
-  $<HTMLInputElement>("camFov").value = String(ratioToFov(S.fxRatio));
-  $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(S.fxRatio) + "°";
-  // 選んでいる模様とセンサーの状態に関係のある項目だけ見せる
-  const show = (id: string, on: boolean) => { $(id).style.display = on ? "" : "none"; };
-  show("orientRows", P.ballPat === 0 || P.ballPat === 1 || P.ballPat === 3 || P.ballPat === 6);
-  show("polyPanel", P.ballPat === 6);
-  show("mirrorPanel", P.ballPat === 4);
-  show("skyPanel", P.ballPat === 5);
-  show("rdPanel", P.ballPat === 3);
-  show("lightNoSensor", !tiltOn);
-  show("lightSensor", tiltOn);
+  toggle("bWireInv", dome.wireInvert, "向きを反転 ON", "向きを反転 OFF");
+  toggle("bCal", calMode, "位置合わせ中（押して終える）", "位置合わせ");
+  $<HTMLInputElement>("camFov").value = String(ratioToFov(A.fxRatio));
+  $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(A.fxRatio) + "°";
+  // タブ、選んでいる小球の種類に関係のある項目、パネルの位置
+  document.querySelectorAll<HTMLElement>(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === A.tab));
+  document.querySelectorAll<HTMLElement>("section[data-tab]").forEach(s => show(s, s.dataset.tab === A.tab));
+  document.querySelectorAll<HTMLElement>("[data-ball]").forEach(el => show(el, el.dataset.ball!.split(" ").includes(A.ball)));
+  show($("lightNoSensor"), !tiltOn);
+  show($("lightSensor"), tiltOn);
+  $("ui").classList.toggle("top", A.panelPos === "top");
+  $("calDone").style.display = calMode && $("ui").classList.contains("hidden") ? "block" : "none";
 }
-for (const k of sKeys) $<HTMLInputElement>(k).addEventListener("input", e => {
-  S[k] = parseFloat((e.target as HTMLInputElement).value);
-  if (S.h > S.d / 2) S.h = S.d / 2;
+for (const [id, sc] of RANGES) $<HTMLInputElement>(id).addEventListener("input", e => {
+  target(sc)[id] = parseFloat((e.target as HTMLInputElement).value);
+  if (dome.h > dome.d / 2) dome.h = dome.d / 2;
+  if (id === "d") placeRing();
   sync(); saveAll();
 });
-for (const k of pKeys) $<HTMLInputElement>(k).addEventListener("input", e => {
-  P[k] = parseFloat((e.target as HTMLInputElement).value); sync(); saveAll();
+for (const [id, sc, num] of SELECTS) $<HTMLSelectElement>(id).addEventListener("change", e => {
+  const v = (e.target as HTMLSelectElement).value;
+  target(sc)[id] = num ? parseFloat(v) : v;
+  if (id === "rdRes") rd?.resize(ST.balls.rd.rdRes);
+  if (id === "sensorRot") tilt.rotation = A.sensorRot === "auto" ? "auto" : parseFloat(A.sensorRot);
+  if (id === "skyMode") {
+    if (ST.balls.sky.skyMode === "set" && !ST.balls.sky.skyTime) ST.balls.sky.skyTime = dateToJst(new Date());
+    skyDirty = true;
+  }
+  sync(); saveAll();
 });
-$<HTMLSelectElement>("n2").addEventListener("change", e => { S.n2 = parseFloat((e.target as HTMLSelectElement).value); saveAll(); });
-$<HTMLSelectElement>("ballPat").addEventListener("change", e => {
-  P.ballPat = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); sync();
-  if (P.ballPat === 3) ($("rdPanel") as HTMLDetailsElement).open = true;
-  if (P.ballPat === 5) { ($("skyPanel") as HTMLDetailsElement).open = true; skyDirty = true; }
-  if (P.ballPat === 6) ($("polyPanel") as HTMLDetailsElement).open = true;
-  if (P.ballPat === 4) { void startCamera(); ($("mirrorPanel") as HTMLDetailsElement).open = true; } else stopCamera();
+$<HTMLInputElement>("skyTime").addEventListener("input", e => {
+  ST.balls.sky.skyTime = (e.target as HTMLInputElement).value; ST.balls.sky.skyMode = "set"; skyDirty = true; sync(); saveAll();
 });
-$<HTMLSelectElement>("rdRes").addEventListener("change", e => {
-  P.rdRes = parseInt((e.target as HTMLSelectElement).value, 10); saveAll();
-  rd?.resize(P.rdRes);
+// タブとパネルの位置
+document.querySelectorAll<HTMLElement>(".tabs button").forEach(b => b.addEventListener("click", () => {
+  A.tab = b.dataset.tab as typeof A.tab; sync(); saveAll();
+}));
+$("bPanelPos").onclick = () => { A.panelPos = A.panelPos === "top" ? "bottom" : "top"; sync(); saveAll(); };
+// 小球の種類
+$<HTMLSelectElement>("ballType").addEventListener("change", e => {
+  A.ball = (e.target as HTMLSelectElement).value as BallType;
+  // 触れて回した向きは種類ごとに持ち越さない
+  rollA.x = rollA.y = rollAv.x = rollAv.y = rollBv.x = rollBv.y = 0; skyPsi = skyPsiV = 0;
+  rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
+  if (A.ball === "sky") skyDirty = true;
+  if (A.ball === "mirror") void startCamera(); else stopCamera();
+  sync(); saveAll();
 });
-$<HTMLSelectElement>("rdVary").addEventListener("change", e => { P.rdVary = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); });
 $("bRdReset").onclick = () => { ensureRD()?.seed(); };
-$<HTMLSelectElement>("wallPat").addEventListener("change", e => { P.wallPat = parseInt((e.target as HTMLSelectElement).value, 10); saveAll(); });
+// ドームの切り替え・追加・削除・名前
+function useDome(id: string) {
+  dome = ST.domes.find(d => d.id === id) ?? ST.domes[0];
+  A.domeId = dome.id;
+  wires.registering = false;
+  wires.pads = dome.pads.map(p => ({ ...p }));
+  ensureCal(); placeRing(); drawPads(); wireStatus();
+  sync(); saveAll();
+}
+$<HTMLSelectElement>("domeSel").addEventListener("change", e => useDome((e.target as HTMLSelectElement).value));
+$("bDomeAdd").onclick = () => {
+  const copy: DomeProfile = { ...JSON.parse(JSON.stringify(dome)) as DomeProfile, id: newDomeId(ST), name: dome.name + " のコピー" };
+  ST.domes.push(copy);
+  useDome(copy.id);
+  hint.textContent = `「${copy.name}」を追加しました。名前と寸法を変えてください。`;
+};
+$("bDomeDel").onclick = () => {
+  if (ST.domes.length <= 1) { hint.textContent = "最後のドームは削除できません。"; return; }
+  if (!confirm(`「${dome.name}」の設定を削除しますか？`)) return;
+  ST.domes = ST.domes.filter(d => d !== dome);
+  useDome(ST.domes[0].id);
+};
+$<HTMLInputElement>("domeName").addEventListener("input", e => {
+  dome.name = (e.target as HTMLInputElement).value || "（名前なし）"; sync(); saveAll();
+});
 $<HTMLInputElement>("camFov").addEventListener("input", e => {
-  S.fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
+  A.fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
 });
-$<HTMLSelectElement>("sensorRot").addEventListener("change", e => {
-  P.sensorRot = (e.target as HTMLSelectElement).value;
-  tilt.rotation = P.sensorRot === "auto" ? "auto" : parseFloat(P.sensorRot);
-  saveAll();
-});
-$("bFlip").onclick = () => { S.flipX = !S.flipX; sync(); saveAll(); };
-$("bCal").onclick = () => { calMode = !calMode; $("bCal").classList.toggle("on", calMode); placeRing(); };
+$("bFlip").onclick = () => { A.flipX = !A.flipX; sync(); saveAll(); };
+// 位置合わせ：パネルを隠しても続ける（隠している間は「位置合わせを終える」を出す）
+function setCal(on: boolean) { calMode = on; placeRing(); sync(); if (!on) saveAll(); }
+$("bCal").onclick = () => setCal(!calMode);
+$("calDone").onclick = () => setCal(false);
 $("bTilt").onclick = async () => {
   if (tiltOn) { tilt.stop(); tiltOn = false; sync(); return; }
   try { await tilt.start(); tiltOn = true; } catch (e) { hint.textContent = e instanceof Error ? e.message : String(e); }
@@ -410,15 +434,14 @@ $("bTilt").onclick = async () => {
 $("bLightHere").onclick = () => {
   if (!tiltOn || !tilt.active) { hint.textContent = "先に傾きセンサーを有効にしてください。"; return; }
   // スマホの上端が向いている方位を光の方位にする
-  P.lightBearing = Math.round(bearingOf({ x: 0, y: 1, z: 0 }));
+  A.lightBearing = Math.round(bearingOf({ x: 0, y: 1, z: 0 }));
   sync(); saveAll();
-  hint.textContent = `光の方位を ${P.lightBearing}° にしました。`;
+  hint.textContent = `光の方位を ${A.lightBearing}° にしました。`;
 };
 $("bHide").onclick = () => {
-  calMode = false; $("bCal").classList.remove("on"); placeRing();
-  $("ui").classList.add("hidden"); $("show").style.display = "block";
+  $("ui").classList.add("hidden"); $("show").style.display = "block"; sync();
 };
-$("show").onclick = () => { $("ui").classList.remove("hidden"); $("show").style.display = "none"; };
+$("show").onclick = () => { $("ui").classList.remove("hidden"); $("show").style.display = "none"; sync(); };
 $("bFull").onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -457,7 +480,7 @@ let frames = 0, fps = 0, fpsAt = performance.now();
 
 function frame(now: number) {
   const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
-  lon += P.spd * Math.PI / 180 * dt;
+  lon += ball().spd * Math.PI / 180 * dt;
   frames++;
   if (now - fpsAt > 1000) { fps = frames * 1000 / (now - fpsAt); frames = 0; fpsAt = now; }
 
@@ -469,30 +492,30 @@ function frame(now: number) {
   const zb = ballUp;
   let xb: Vec3;
   let lightTarget: Vec3;
-  const le = P.lightElev * Math.PI / 180;
+  const le = A.lightElev * Math.PI / 180;
   if (sensing) {
     // 小球の向き：端末の x 軸の方位に、時定数 followTau で遅れて追いつく
     const devHeading = bearingOf(orthoTo({ x: 1, y: 0, z: 0 }, target));
     if (ballHeading === null) ballHeading = devHeading;
     // 天球では小球の x 軸を東に固定する（地平座標にそろえる）。それ以外は端末の向きに遅れて追いつく
-    const goal = P.ballPat === 5 ? 90 : devHeading;
+    const goal = ballPat() === 5 ? 90 : devHeading;
     const diff = ((goal - ballHeading + 540) % 360) - 180;
-    ballHeading = (ballHeading + diff * (1 - Math.exp(-dt / Math.max(0.05, P.followTau))) + 360) % 360;
+    ballHeading = (ballHeading + diff * (1 - Math.exp(-dt / Math.max(0.05, ball().followTau))) + 360) % 360;
     const hb = ballHeading * Math.PI / 180;
     xb = orthoTo(tilt.toDevice({ x: Math.sin(hb), y: Math.cos(hb), z: 0 }), zb);
     // 光：部屋に固定（方位 lightBearing、高さ lightElev）
-    const B = P.lightBearing * Math.PI / 180;
+    const B = A.lightBearing * Math.PI / 180;
     lightTarget = norm(tilt.toDevice({ x: Math.sin(B) * Math.cos(le), y: Math.cos(B) * Math.cos(le), z: Math.sin(le) }));
   } else {
     // センサーなし：端末を水平に置いた前提。光は画面上の方向（初期値は左上）から
     ballHeading = null;
     xb = orthoTo({ x: 1, y: 0, z: 0 }, zb);
-    const la = P.lightAz * Math.PI / 180;
+    const la = A.lightAz * Math.PI / 180;
     lightTarget = { x: Math.cos(le) * Math.cos(la), y: Math.cos(le) * Math.sin(la), z: Math.sin(le) };
   }
   let yb = cross(zb, xb);
   // 金属線で弾いた・なぞった回転を加える
-  wires.center = { x: S.cal!.cx, y: S.cal!.cy };
+  wires.center = { x: dome.cal!.cx, y: dome.cal!.cy };
   {
     // 揺れて戻る：重い側が下の球が転がされ、重さで元に戻る（減衰振動、面内の2成分それぞれ）
     const w0 = 2 * Math.PI * 0.8, zeta = 0.12;
@@ -509,13 +532,13 @@ function frame(now: number) {
     skyPsi += skyPsiV * dt; skyPsiV *= Math.exp(-dt / 2.0);
   }
   let bx = xb, by = yb, bz = zb;
-  if (P.ballPat === 0 || P.ballPat === 1 || P.ballPat === 2 || P.ballPat === 6) {
-    bx = rotateByVec(xb, rollA.x, rollA.y); by = rotateByVec(yb, rollA.x, rollA.y); bz = rotateByVec(zb, rollA.x, rollA.y);
-  } else if (P.ballPat === 3) {
-    const M = rollB, ap = (v: Vec3) => ({ x: M.x.x * v.x + M.y.x * v.y + M.z.x * v.z, y: M.x.y * v.x + M.y.y * v.y + M.z.y * v.z, z: M.x.z * v.x + M.y.z * v.y + M.z.z * v.z });
-    bx = ap(xb); by = ap(yb); bz = ap(zb);
-  } else if (P.ballPat === 5) {
+  if (A.ball === "sky") {
     bx = rotateAbout(xb, zb, skyPsi); by = rotateAbout(yb, zb, skyPsi);
+  } else {
+    // 揺れて戻る回転と、回ったままの回転（触れたときの動きで、どちらか一方が動く）
+    const M = rollB, ap = (v: Vec3) => ({ x: M.x.x * v.x + M.y.x * v.y + M.z.x * v.z, y: M.x.y * v.x + M.y.y * v.y + M.z.y * v.z, z: M.x.z * v.x + M.y.z * v.y + M.z.z * v.z });
+    const wob = (v: Vec3) => ap(rotateByVec(v, rollA.x, rollA.y));
+    bx = wob(xb); by = wob(yb); bz = wob(zb);
   }
   xb = bx; yb = by;
   const zbR = bz;
@@ -526,14 +549,14 @@ function frame(now: number) {
 
   // チューリングパターンを進める（小球に固定した座標で計算）
   let field: ReactionDiffusion | null = null;
-  if (P.ballPat === 3) {
+  if (ballPat() === 3) {
     field = ensureRD();
-    if (field && P.rdSteps > 0) {
-      const t = P.rdAxisTilt * Math.PI / 180;
-      field.step(Math.round(P.rdSteps), {
-        a: [P.rdFA, P.rdKA], b: [P.rdFB, P.rdKB],
+    if (field && ST.balls.rd.rdSteps > 0) {
+      const t = ST.balls.rd.rdAxisTilt * Math.PI / 180;
+      field.step(Math.round(ST.balls.rd.rdSteps), {
+        a: [ST.balls.rd.rdFA, ST.balls.rd.rdKA], b: [ST.balls.rd.rdFB, ST.balls.rd.rdKB],
         axis: [Math.sin(t), 0, Math.cos(t)],
-        blend: P.rdVary ? P.rdBlend : 0,
+        blend: ST.balls.rd.rdVary ? ST.balls.rd.rdBlend : 0,
       });
       if (now - probeAt > 1500) {
         probeAt = now;
@@ -543,29 +566,29 @@ function frame(now: number) {
   }
 
   // 天球：現在時刻なら1秒ごと、指定日時なら変更時に計算し直す
-  if (P.ballPat === 5 && (skyDirty || (P.skyMode === "now" && now - skyAt > 1000))) {
+  if (ballPat() === 5 && (skyDirty || (ST.balls.sky.skyMode === "now" && now - skyAt > 1000))) {
     const d = skyDate();
     try { sky = computeSky(d); updateSkyInfo(d); } catch (e) { hint.textContent = "天体の計算に失敗しました：" + String(e); }
     skyAt = now; skyDirty = false;
   }
 
-  const E = eyeFromAngles(S, P.D, 0, 0);   // 画面に正対した固定の視点
-  const R = (S.d * S.d / 4 + Math.min(S.h, S.d / 2) ** 2) / (2 * Math.min(S.h, S.d / 2));
+  const E = eyeFromAngles(dome, A.D, 0, 0);   // 画面に正対した固定の視点
+  const R = (dome.d * dome.d / 4 + Math.min(dome.h, dome.d / 2) ** 2) / (2 * Math.min(dome.h, dome.d / 2));
   renderer.draw({
-    optics: S, eye: E, corrected: true,
-    centerPx: [S.cal!.cx, S.cal!.cy], pxPerMm: pxPerMm(), sizePx: [W, H],
-    lat: P.lat * Math.PI / 180, lon,
+    optics: dome, eye: E, corrected: true,
+    centerPx: [dome.cal!.cx, dome.cal!.cy], pxPerMm: pxPerMm(), sizePx: [W, H],
+    lat: ball().lat * Math.PI / 180, lon,
     light,
   }, (gl, u) => {
-    gl.uniform1f(u.uInnerR, R * P.ratio);
+    gl.uniform1f(u.uInnerR, R * ball().ratio);
     gl.uniform3f(u.uBx, xb.x, xb.y, xb.z);
     gl.uniform3f(u.uBy, yb.x, yb.y, yb.z);
     gl.uniform3f(u.uBz, zbR.x, zbR.y, zbR.z);
-    gl.uniform1i(u.uBallPat, P.ballPat);
-    gl.uniform1i(u.uWallPat, P.wallPat);
+    gl.uniform1i(u.uBallPat, ballPat());
+    gl.uniform1i(u.uWallPat, ball().wallPat);
     gl.uniform1i(u.uWireN, wires.pads.length || 5);   // 登録した線の本数（未登録なら 5 本）
-    gl.uniform1f(u.uShadowK, P.ballPat === 5 ? 0.3 : 1.0);   // 天球は半透明なので影は薄く
-    if (P.ballPat === 5 && sky) {
+    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : 1.0);   // 天球は半透明なので影は薄く
+    if (ballPat() === 5 && sky) {
       const flat = (vs: number[][]) => new Float32Array(vs.flat());
       gl.uniform3fv(u.uBodyDir, flat(sky.bodies.map(b => b.dir)));
       gl.uniform3fv(u.uBodyCol, flat(sky.bodies.map(b => b.color)));
@@ -578,30 +601,30 @@ function frame(now: number) {
       while (cols.length < 21) cols.push([0, 0, 0, 0]);
       gl.uniform4fv(u.uAspC, new Float32Array(cols.flat()));
       gl.uniform1i(u.uAspN, asp.length);
-      gl.uniform1f(u.uBelowDark, P.belowDark);
+      gl.uniform1f(u.uBelowDark, ST.balls.sky.belowDark);
       gl.uniform3fv(u.uEc0, sky.ec0); gl.uniform3fv(u.uEc90, sky.ec90);
       gl.uniform3fv(u.uEcN, sky.ecN); gl.uniform3fv(u.uNcp, sky.ncp);
     }
     // 鏡面球：カメラ位置・画角・左右の向きは表面モードの設定を使う
-    const camOn = P.ballPat === 4 && updateCamTexture(gl);
+    const camOn = ballPat() === 4 && updateCamTexture(gl);
     gl.uniform1i(u.uCamOn, camOn ? 1 : 0);
     gl.uniform1i(u.uCam, 2);
     if (camOn) {
       const w = camVideo.videoWidth, h = camVideo.videoHeight;
-      gl.uniform3f(u.uCamPos, S.camX, S.camY, S.glass);
-      gl.uniform1f(u.uCamF, S.fxRatio * Math.max(w, h));
+      gl.uniform3f(u.uCamPos, dome.camX, dome.camY, dome.glass);
+      gl.uniform1f(u.uCamF, A.fxRatio * Math.max(w, h));
       gl.uniform2f(u.uCamSize, w, h);
-      gl.uniform1f(u.uCamFlip, S.flipX ? 1 : -1);
+      gl.uniform1f(u.uCamFlip, A.flipX ? 1 : -1);
       gl.uniform1f(u.uFaceZ, E.z);
-      gl.uniform1f(u.uSpread, P.spread);
-      gl.uniform1f(u.uCamSat, P.camSat);
+      gl.uniform1f(u.uSpread, ST.balls.mirror.spread);
+      gl.uniform1f(u.uCamSat, ST.balls.mirror.camSat);
     }
-    if (P.ballPat === 6) {
+    if (ballPat() === 6) {
       gl.uniform1i(u.uPolyN, updatePolyTexture(gl));
       gl.uniform1i(u.uPoly, 3);
-      gl.uniform1f(u.uPolyAlpha, P.polyAlpha);
-      gl.uniform1i(u.uPolyColor, P.polyColor);
-      gl.uniform1i(u.uPolyGen, POLYS[Math.max(0, Math.min(POLYS.length - 1, P.polyKind))].general ? 1 : 0);
+      gl.uniform1f(u.uPolyAlpha, ST.balls.poly.polyAlpha);
+      gl.uniform1i(u.uPolyColor, ST.balls.poly.polyColor);
+      gl.uniform1i(u.uPolyGen, POLYS[Math.max(0, Math.min(POLYS.length - 1, ST.balls.poly.polyKind))].general ? 1 : 0);
     }
     if (field) {
       gl.activeTexture(gl.TEXTURE1);
@@ -621,6 +644,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-resize(); sync(); wireStatus();
-if (P.ballPat === 4) void startCamera();
+resize(); sync(); wireStatus(); drawPads();
+saveAll();   // 以前の保存値から引き継いだ分もすぐ新しい形で保存する
+if (ballPat() === 4) void startCamera();
 requestAnimationFrame(frame);
