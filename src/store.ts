@@ -20,6 +20,7 @@ export interface AppSettings {
   domeId: string;         // 選んでいるドーム
   ball: BallType;         // 選んでいる小球の種類
   tab: "dome" | "ball" | "all";
+  tilt: boolean;          // 傾きセンサーを使う（次に開いたときも続ける）
 }
 
 export interface DomeProfile extends OpticsParams {
@@ -75,7 +76,7 @@ function defaults(): Store {
   return {
     app: {
       panelPos: "bottom", lightAz: 135, lightElev: 55, lightBearing: 315, D: 300, sensorRot: "auto",
-      domeId: "d1", ball: "pattern", tab: "ball",
+      domeId: "d1", ball: "pattern", tab: "ball", tilt: false,
     },
     domes: [{ id: "d1", name: "ドーム 1", ...DEFAULT_DOME }],
     balls: {
