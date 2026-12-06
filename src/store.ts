@@ -41,6 +41,7 @@ export interface BallCommon {
   followTau: number;      // 端末を水平に回したとき、小球が追いつくまでの時間（秒）
   touch: TouchMode;
   wallPat: number;        // 内壁の模様
+  starLines: boolean;     // 星空の内壁に星座線を描く
 }
 export interface PatternBall extends BallCommon { pat: number }   // 0 経緯線、1 チェッカー、2 無地
 export interface RdBall extends BallCommon {
@@ -61,7 +62,7 @@ export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; s
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
 
 const common = (o: Partial<BallCommon> = {}): BallCommon =>
-  ({ ratio: 0.6, lat: 35, spd: 6, followTau: 3, touch: "wobble", wallPat: 1, ...o });
+  ({ ratio: 0.6, lat: 35, spd: 6, followTau: 3, touch: "wobble", wallPat: 1, starLines: true, ...o });
 
 export const DEFAULT_DOME: Omit<DomeProfile, "id" | "name"> = {
   d: 28, h: 14, n: 1.53, n2: 1.33, gap: 0, glass: 0.7,

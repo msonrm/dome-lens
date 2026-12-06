@@ -33,7 +33,9 @@ uniform vec3 uEc0, uEc90, uEcN, uNcp;
 uniform float uShadowK;              // 小球が内壁に落とす影の濃さ
 uniform float uBelowDark;
 uniform int uWireN;                  // 内壁の金属線の本数            // 天球の地平線より下を暗くする度合い（0〜1、1 で不透明に近い）
-uniform int uWallPat;                // 0 無地、1 方眼、2 経線（上下端が極）、3 縦横の格子（上下端・左右端が極の経線）
+uniform int uWallPat;                // 0 無地、1 方眼、2 経線（上下端が極）、3 縦横の格子（上下端・左右端が極の経線）、4・5 金属線、6 星空
+// 星空：赤道座標のキューブマップ（RGB 星、A 星座線）と、赤経 0°・赤経 90°・天の北極の向き（端末座標）
+uniform samplerCube uStars; uniform vec3 uEqX, uEqY, uEqZ; uniform bool uStarLines;
 uniform vec3 uLight;                 // 光の来る向き（端末座標、単位ベクトル）
 uniform vec3 uEye;                   // 視点（頂点シェーダと共通）
 // 鏡面球に映すインカメラの映像
@@ -269,6 +271,15 @@ vec3 wireLayer(vec3 col, float lon, vec3 side, vec3 q, vec3 n, vec3 L, vec3 W){
 
 vec3 wallShade(vec3 W, vec3 L){
   vec3 C = vec3(0.0, 0.0, uCz);
+  if (uWallPat == 6) {
+    // 星空：内壁の点の向き（球の中心から）にある実際の星を光らせる（窓のように、その向きの空が見える）。
+    // 星は自ら光るので、照明や影は付けない
+    vec3 q = normalize(W - C);
+    vec4 st = texture(uStars, vec3(dot(q, uEqX), dot(q, uEqY), dot(q, uEqZ)));
+    vec3 col = vec3(0.010, 0.013, 0.030) + st.rgb * 1.6;
+    if (uStarLines) col += vec3(0.25, 0.42, 0.80) * st.a * 0.40;
+    return col;
+  }
   vec3 n = normalize(C - W);            // 内側向きの法線
   vec3 wall = vec3(0.80, 0.78, 0.74);
   if (uWallPat == 1) {

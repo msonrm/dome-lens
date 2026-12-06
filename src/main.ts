@@ -8,6 +8,7 @@ import { loadStore, saveStore, newDomeId, type Store, type DomeProfile, type Bal
 import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
 import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
+import { makeStarCube, eqAxesInDevice } from "./stars";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -29,7 +30,8 @@ let renderer: Renderer;
 try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz", "uBallPat", "uWallPat", "uField", "uFieldN",
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
-    "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen"]); }
+    "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -256,6 +258,7 @@ $<HTMLSelectElement>("polyKind").innerHTML = POLYS.map((p, i) =>
   (i === 0 || POLYS[i - 1].group !== p.group ? `${i ? "</optgroup>" : ""}<optgroup label="${p.group}">` : "") +
   `<option value="${i}">${p.name}</option>`).join("") + "</optgroup>";
 let polyTex: WebGLTexture | null = null;
+let starTex: WebGLTexture | null = null;
 let polyTexKind = -1;
 const POLY_ROWS = 2 + MAX_EDGES;
 function updatePolyTexture(gl: WebGL2RenderingContext): number {
@@ -345,6 +348,9 @@ function sync() {
   toggle("bTouchDiag", touchDiag, "タッチ確認 ON", "タッチ確認 OFF");
   toggle("bWireReg", wires.registering, "登録を終える", "線を登録");
   toggle("bWireInv", dome.wireInvert, "向きを反転 ON", "向きを反転 OFF");
+  toggle("bStarLines", ball().starLines, "星座線 ON", "星座線 OFF");
+  show($("starRow"), ball().wallPat === 6);
+  show($("starHint"), ball().wallPat === 6);
   toggle("bCal", calMode, "位置合わせ中（押して終える）", "位置合わせ");
   $<HTMLInputElement>("camFov").value = String(ratioToFov(ST.balls.mirror.fxRatio));
   $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(ST.balls.mirror.fxRatio) + "°";
@@ -392,6 +398,7 @@ $<HTMLSelectElement>("ballType").addEventListener("change", e => {
   if (A.ball === "mirror") void startCamera(); else stopCamera();
   sync(); saveAll();
 });
+$("bStarLines").onclick = () => { ball().starLines = !ball().starLines; sync(); saveAll(); };
 $("bRdReset").onclick = () => { ensureRD()?.seed(); };
 // ドームの切り替え・追加・削除・名前
 function useDome(id: string) {
@@ -618,6 +625,20 @@ function frame(now: number) {
       gl.uniform1f(u.uFaceZ, E.z);
       gl.uniform1f(u.uSpread, ST.balls.mirror.spread);
       gl.uniform1f(u.uCamSat, ST.balls.mirror.camSat);
+    }
+    // 星空の内壁：初めて使うときに星のキューブマップを作る
+    gl.uniform1i(u.uStars, 4);
+    if (ball().wallPat === 6) {
+      if (!starTex) {
+        try { starTex = makeStarCube(gl); } catch (e) { hint.textContent = "星空を作れませんでした：" + String(e); }
+      }
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, starTex);
+      gl.activeTexture(gl.TEXTURE0);
+      const toDev = sensing ? (v: Vec3) => tilt.toDevice(v) : (v: Vec3) => v;
+      const [ex, ey, ez] = eqAxesInDevice(A.ball === "sky" ? skyDate() : new Date(), toDev);
+      gl.uniform3f(u.uEqX, ex.x, ex.y, ex.z); gl.uniform3f(u.uEqY, ey.x, ey.y, ey.z); gl.uniform3f(u.uEqZ, ez.x, ez.y, ez.z);
+      gl.uniform1i(u.uStarLines, ball().starLines ? 1 : 0);
     }
     if (ballPat() === 6) {
       gl.uniform1i(u.uPolyN, updatePolyTexture(gl));
