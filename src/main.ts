@@ -34,7 +34,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
-    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights"]); }
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaTriN", "uTeaBrute", "uTeaMat", "uTeaCol", "uTeaLights"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -311,7 +311,7 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
 
 // ---------- スノードーム ----------
 let compTex: ReturnType<typeof makeCompassTextures> | null = null;
-let teaTex: { node: WebGLTexture; tri: WebGLTexture; nNode: number } | null = null;
+let teaTex: { node: WebGLTexture; tri: WebGLTexture; nNode: number; nTri: number } | null = null;
 // ティーポットの色：白、赤、青、黄、緑、金、銀、銅
 const TEA_COLORS: [number, number, number][] = [
   [0.92, 0.90, 0.86], [0.78, 0.13, 0.10], [0.16, 0.34, 0.72], [0.92, 0.74, 0.16],
@@ -820,14 +820,16 @@ function frame(now: number) {
     if (ballPat() === 9) {
       if (!teaTex) {
         const t = buildTeapot();
-        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris), nNode: t.nNode };
+        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris), nNode: t.nNode, nTri: t.nTri };
       }
       gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, teaTex.node);
       gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, teaTex.tri);
       gl.activeTexture(gl.TEXTURE0);
       const tp = ST.balls.teapot;
-      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12); gl.uniform1i(u.uTeaNodeN, teaTex.nNode);
-      gl.uniform1i(u.uTeaMat, tp.teaMat); gl.uniform1i(u.uTeaLights, tp.teaLights);
+      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12); gl.uniform1i(u.uTeaNodeN, teaTex.nNode); gl.uniform1i(u.uTeaTriN, teaTex.nTri);
+      // 6 は確認用：陶器を BVH なしの総当たりで描く
+      gl.uniform1i(u.uTeaBrute, tp.teaMat === 6 ? 1 : 0);
+      gl.uniform1i(u.uTeaMat, tp.teaMat === 6 ? 0 : tp.teaMat); gl.uniform1i(u.uTeaLights, tp.teaLights);
       gl.uniform3f(u.uTeaCol, ...TEA_COLORS[tp.teaColor] ?? TEA_COLORS[0]);
     }
     if (ballPat() === 8) {
