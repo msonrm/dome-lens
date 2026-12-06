@@ -157,24 +157,23 @@ bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, 
     }
     return triH >= 0;
   }
-  int ni = 0;
-  for (int it = 0; it < 8192; it++) {
-    if (ni >= uTeaNodeN) break;
-    {
+  // 三角形を調べる所は 1 か所だけにする（葉の三角形を並べて呼ぶと、一部のスマホの GPU で一部が抜ける）
+  // 1 回のくり返しで「葉に残った三角形を 1 枚調べる」か「箱を 1 つ調べる」のどちらかをする
+  int ni = 0, tc = 0, te = 0;
+  for (int it = 0; it < 16384; it++) {
+    if (tc < te) {
+      teaTri(q, d, tMin, tc, tH, triH, bcH);
+      tc++;
+    } else {
+      if (ni >= uTeaNodeN) break;
       vec4 a = teaTex(uTeaNode, ni * 2), b = teaTex(uTeaNode, ni * 2 + 1);
       vec3 t0 = (a.xyz - q) * id, t1 = (b.xyz - q) * id;
       vec3 tn = min(t0, t1), tf = max(t0, t1);
       float n0 = max(max(tn.x, tn.y), max(tn.z, tMin)), f0 = min(min(tf.x, tf.y), min(tf.z, tH));
       int cnt = int(b.w + 0.5), aw = int(a.w + 0.5);
-      if (n0 > f0 + 1e-5) {
-        ni = cnt == 0 ? aw : ni + 1;                  // 外れ：部分木を飛ばす
-      } else {
-        if (cnt > 0) teaTri(q, d, tMin, aw, tH, triH, bcH);
-        if (cnt > 1) teaTri(q, d, tMin, aw + 1, tH, triH, bcH);
-        if (cnt > 2) teaTri(q, d, tMin, aw + 2, tH, triH, bcH);
-        if (cnt > 3) teaTri(q, d, tMin, aw + 3, tH, triH, bcH);
-        ni = ni + 1;                                  // 当たり：節なら左の子、葉なら次へ
-      }
+      bool hit = n0 <= f0 + 1e-5;
+      if (hit && cnt > 0) { tc = aw; te = aw + cnt; }   // 葉：次から三角形を順に調べる
+      ni = (hit || cnt > 0) ? ni + 1 : aw;              // 当たりか葉なら次の番号、外れた節は部分木を飛ばす
     }
   }
   return triH >= 0;
