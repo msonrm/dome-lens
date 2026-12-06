@@ -25,9 +25,9 @@
     </div>
     <div class="hud" id="hud">—</div>
     <div class="tabs" role="tablist">
-      <button data-tab="dome">ドーム</button>
-      <button data-tab="ball">小球</button>
       <button data-tab="all">全体</button>
+      <button data-tab="dome">ドーム</button>
+      <button data-tab="ball">球体内部</button>
     </div>
   </div>
   <div id="tabBody">
@@ -59,7 +59,7 @@
     </details>
 
     <details>
-      <summary>金属線（弾く・なぞる）</summary>
+      <summary>タッチ領域設定</summary>
       <div class="row">
         <button id="bTouchDiag">タッチ確認</button>
         <button id="bWireReg">線を登録</button>
@@ -71,39 +71,35 @@
       <div class="hint">タッチ確認：画面のどこでタッチが検出されたかを丸で表示します。線に触れたときアルミ箔の位置に丸が出るか確かめてください。線を登録：アルミ箔につながる線に 1 本ずつ触れ（順番・置き場所は自由）、最後に「登録を終える」を押します。登録後は、線に軽く触れて離すと、球の中心から見たその線のアルミ箔の方向へ球を弾きます。続けて別の線に触れると、なぞった向きに回ります。どう動くかは小球の「触れたときの動き」で選びます。操作するときはパネルを「隠す」で閉じてください。</div>
     </details>
 
-    <details>
-      <summary>インカメラの位置（鏡面球）</summary>
-      <label class="s">カメラ位置 横<input id="camX" type="range" min="-40" max="40" step="0.5"><output></output></label>
-      <label class="s">カメラ位置 縦<input id="camY" type="range" min="0" max="150" step="0.5"><output></output></label>
-      <div class="hint">ドームの中心から見たインカメラの位置（上が＋）。鏡面球で顔が球の中心からずれて映るときに調整してください。</div>
-    </details>
   </section>
 
   <!-- ============ 小球（種類ごとに保存） ============ -->
   <section data-tab="ball">
     <div class="row">
+      <span class="lbl">小球の種類</span>
       <select id="ballType">
         <option value="pattern">模様の球</option>
         <option value="rd">チューリングパターン</option>
-        <option value="mirror">鏡面球（インカメラの映り込み）</option>
-        <option value="sky">天球（東京から見た天体とアスペクト）</option>
-        <option value="poly">多面体（正多面体・半正多面体・星型・複合）</option>
+        <option value="mirror">鏡面球</option>
+        <option value="sky">天球</option>
+        <option value="poly">多面体</option>
       </select>
     </div>
 
     <div data-ball="pattern" class="row">
+      <span class="lbl">模様</span>
       <select id="pat">
         <option value="0">経緯線</option>
         <option value="1">チェッカー</option>
-        <option value="2">無地（陶器）</option>
+        <option value="2">無地</option>
       </select>
     </div>
 
     <div data-ball="poly">
       <div class="row"><select id="polyKind"></select></div>
       <div class="row"><select id="polyColor">
-        <option value="0">塗り分け（面の形／向かい合う面／成分）</option>
-        <option value="1">単色（白磁）</option>
+        <option value="0">塗り分け</option>
+        <option value="1">単色</option>
       </select></div>
       <label class="s">面の不透明度<input id="polyAlpha" type="range" min="0" max="1" step="0.05"><output></output></label>
       <div class="hint">外接球が小球の大きさになります。塗り分けは、正多面体・半正多面体では面の形ごと、星型正多面体では向かい合う面の組ごと、複合多面体では成分ごとです。面の不透明度を下げると奥の面と辺が透けて見え、0 で辺だけの骨組みになります。星型・複合では、面どうしが貫き合う線も細く描きます。</div>
@@ -118,8 +114,8 @@
     <label class="s">内壁<select id="wallPat">
       <option value="0">無地</option>
       <option value="1">方眼</option>
-      <option value="2">経線（上下端が極）</option>
-      <option value="3">縦横の格子（上下端・左右端が極の経線）</option>
+      <option value="2">経線</option>
+      <option value="3">格子</option>
       <option value="4">金属線（縦）</option>
       <option value="5">金属線（縦横）</option>
     </select><span></span></label>
@@ -127,14 +123,22 @@
     <div data-ball="mirror">
       <label class="s">映り込みの広がり<input id="spread" type="range" min="1" max="4" step="0.05"><output></output></label>
       <label class="s">映像の彩度<input id="camSat" type="range" min="0" max="1" step="0.05"><output></output></label>
-      <div class="hint">映り込みの広がり：1 は物理どおり（カメラの映像は球の中央だけ）。大きくすると映像が球の縁まで広がり、エッシャーの自画像のように部屋全体が映った見え方になります。映像の彩度を 0 にすると白黒になります。カメラの位置は「ドーム」、画角と左右反転は「全体」で調整します。</div>
+      <div class="hint">映り込みの広がり：1 は物理どおり（カメラの映像は球の中央だけ）。大きくすると映像が球の縁まで広がり、エッシャーの自画像のように部屋全体が映った見え方になります。映像の彩度を 0 にすると白黒になります。</div>
+      <details>
+        <summary>インカメラ</summary>
+        <label class="s">カメラ位置 横<input id="camX" type="range" min="-40" max="40" step="0.5"><output></output></label>
+        <label class="s">カメラ位置 縦<input id="camY" type="range" min="0" max="150" step="0.5"><output></output></label>
+        <label class="s">カメラの画角<input id="camFov" type="range" min="40" max="120" step="1"><output></output></label>
+        <div class="row"><button id="bFlip">左右反転</button></div>
+        <div class="hint">カメラ位置＝ドームの中心から見たインカメラの位置（上が＋）。画角＝映像の長辺方向の画角。顔が球の中心からずれて映るときはカメラ位置を、頭を動かしたとき映り込みが逆に動くときは左右反転を調整してください。</div>
+      </details>
     </div>
 
     <div data-ball="sky">
       <div class="row">
         <select id="skyMode">
           <option value="now">現在時刻</option>
-          <option value="set">日時を指定（日本時間）</option>
+          <option value="set">日時を指定</option>
         </select>
         <input id="skyTime" type="datetime-local" step="60">
         <button id="bSkyNow">今にする</button>
@@ -147,10 +151,11 @@
     <div data-ball="rd">
       <div class="row">
         <button id="bRdReset">種をまき直す</button>
+        <span class="lbl">模様の大きさ</span>
         <select id="rdRes">
-          <option value="128">模様：大きめ</option>
-          <option value="192">模様：普通</option>
-          <option value="256">模様：細かい</option>
+          <option value="128">大きめ</option>
+          <option value="192">普通</option>
+          <option value="256">細かい</option>
         </select>
       </div>
       <label class="s">進む速さ<input id="rdSteps" type="range" min="0" max="40" step="1"><output></output></label>
@@ -160,8 +165,8 @@
       <div class="row">
         <span class="lbl">場所ごとの変化</span>
         <select id="rdVary">
-          <option value="0">なし（全体が A）</option>
-          <option value="1">あり（A と B を球の上で分ける）</option>
+          <option value="0">なし</option>
+          <option value="1">あり</option>
         </select>
       </div>
       <div class="row"><span class="lbl">模様 B</span><select id="rdPresetB"></select></div>
@@ -199,13 +204,7 @@
       </select><span></span></label>
       <div class="hint">傾けたときの小球や光の向きが画面とずれるときに選びます。通常は「自動」。</div>
     </details>
-    <details>
-      <summary>インカメラ（鏡面球）</summary>
-      <label class="s">カメラの画角<input id="camFov" type="range" min="40" max="120" step="1"><output></output></label>
-      <div class="row"><button id="bFlip">左右反転</button></div>
-      <div class="hint">画角＝映像の長辺方向の画角。頭を動かしたとき映り込みが逆に動くときは左右反転を切り替えてください。</div>
-    </details>
-    <div class="hint">薄いガラスの球の中が空気で、中心に小球が浮かんでいる見立てです（実物のドームのレンズ効果は打ち消して描きます）。画面に正対して見る前提で、顔の追跡は使いません。傾きセンサーを有効にすると、小球は重力に対して水平を保ち、光も部屋に固定されます。設定は自動で保存されます（ドームの設定はドームごと、小球の設定は種類ごと）。</div>
+    <div class="hint">薄いガラスの球の中が空気で、中心に小球が浮かんでいる見立てです（実物のドームのレンズ効果は打ち消して描きます）。画面に正対して見る前提で、顔の追跡は使いません。傾きセンサーを有効にすると、小球は重力に対して水平を保ち、光も部屋に固定されます。設定は自動で保存されます（ドームの設定はドームごと、球体内部の設定は小球の種類ごと）。</div>
   </section>
   </div>
 </div>

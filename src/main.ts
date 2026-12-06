@@ -158,7 +158,7 @@ const target = (sc: Scope) => (sc === "app" ? A : sc === "dome" ? dome : ball())
 // スライダー：id（＝設定のキー）、範囲、表示の桁数（−1 はそのまま）、単位
 const RANGES: [string, Scope, number, string][] = [
   ["d", "dome", -1, "mm"], ["h", "dome", -1, "mm"], ["n", "dome", 2, ""], ["gap", "dome", -1, "mm"], ["glass", "dome", -1, "mm"],
-  ["camX", "dome", -1, "mm"], ["camY", "dome", -1, "mm"], ["wireGain", "dome", 2, "×"],
+  ["wireGain", "dome", 2, "×"], ["camX", "ball", -1, "mm"], ["camY", "ball", -1, "mm"],
   ["ratio", "ball", 2, "×"], ["lat", "ball", -1, "°"], ["spd", "ball", -1, "°/s"], ["followTau", "ball", -1, "秒"],
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
@@ -295,7 +295,7 @@ function ensureRD(): ReactionDiffusion | null {
 }
 for (const id of ["rdPresetA", "rdPresetB"]) {
   const sel = $<HTMLSelectElement>(id);
-  sel.innerHTML = `<option value="-1">カスタム（スライダーの値）</option>` + RD_PRESETS.map((p, i) => `<option value="${i}">${p.name}（${p.f} / ${p.k}）</option>`).join("");
+  sel.innerHTML = `<option value="-1">カスタム</option>` + RD_PRESETS.map((p, i) => `<option value="${i}">${p.name}</option>`).join("");
   sel.addEventListener("change", () => {
     const i = parseInt(sel.value, 10); if (i < 0) return;
     const pr = RD_PRESETS[i];
@@ -341,13 +341,13 @@ function sync() {
   $<HTMLSelectElement>("rdPresetA").value = String(presetIndex(r.rdFA, r.rdKA));
   $<HTMLSelectElement>("rdPresetB").value = String(presetIndex(r.rdFB, r.rdKB));
   toggle("bTilt", tiltOn, "傾きセンサー 動作中", "傾きセンサー");
-  toggle("bFlip", A.flipX, "左右反転 ON", "左右反転 OFF");
+  toggle("bFlip", ST.balls.mirror.flipX, "左右反転 ON", "左右反転 OFF");
   toggle("bTouchDiag", touchDiag, "タッチ確認 ON", "タッチ確認 OFF");
   toggle("bWireReg", wires.registering, "登録を終える", "線を登録");
   toggle("bWireInv", dome.wireInvert, "向きを反転 ON", "向きを反転 OFF");
   toggle("bCal", calMode, "位置合わせ中（押して終える）", "位置合わせ");
-  $<HTMLInputElement>("camFov").value = String(ratioToFov(A.fxRatio));
-  $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(A.fxRatio) + "°";
+  $<HTMLInputElement>("camFov").value = String(ratioToFov(ST.balls.mirror.fxRatio));
+  $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(ST.balls.mirror.fxRatio) + "°";
   // タブ、選んでいる小球の種類に関係のある項目、パネルの位置
   document.querySelectorAll<HTMLElement>(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === A.tab));
   document.querySelectorAll<HTMLElement>("section[data-tab]").forEach(s => show(s, s.dataset.tab === A.tab));
@@ -419,9 +419,9 @@ $<HTMLInputElement>("domeName").addEventListener("input", e => {
   dome.name = (e.target as HTMLInputElement).value || "（名前なし）"; sync(); saveAll();
 });
 $<HTMLInputElement>("camFov").addEventListener("input", e => {
-  A.fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
+  ST.balls.mirror.fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
 });
-$("bFlip").onclick = () => { A.flipX = !A.flipX; sync(); saveAll(); };
+$("bFlip").onclick = () => { ST.balls.mirror.flipX = !ST.balls.mirror.flipX; sync(); saveAll(); };
 // 位置合わせ：パネルを隠しても続ける（隠している間は「位置合わせを終える」を出す）
 function setCal(on: boolean) { calMode = on; placeRing(); sync(); if (!on) saveAll(); }
 $("bCal").onclick = () => setCal(!calMode);
@@ -611,10 +611,10 @@ function frame(now: number) {
     gl.uniform1i(u.uCam, 2);
     if (camOn) {
       const w = camVideo.videoWidth, h = camVideo.videoHeight;
-      gl.uniform3f(u.uCamPos, dome.camX, dome.camY, dome.glass);
-      gl.uniform1f(u.uCamF, A.fxRatio * Math.max(w, h));
+      gl.uniform3f(u.uCamPos, ST.balls.mirror.camX, ST.balls.mirror.camY, dome.glass);
+      gl.uniform1f(u.uCamF, ST.balls.mirror.fxRatio * Math.max(w, h));
       gl.uniform2f(u.uCamSize, w, h);
-      gl.uniform1f(u.uCamFlip, A.flipX ? 1 : -1);
+      gl.uniform1f(u.uCamFlip, ST.balls.mirror.flipX ? 1 : -1);
       gl.uniform1f(u.uFaceZ, E.z);
       gl.uniform1f(u.uSpread, ST.balls.mirror.spread);
       gl.uniform1f(u.uCamSat, ST.balls.mirror.camSat);
