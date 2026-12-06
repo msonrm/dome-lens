@@ -296,7 +296,7 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
 let snow: SnowGlobe | null = null;
 let snowUp: V3 = [0, 0, 1];               // 小球の座標での本当の上
 let snowPosTex: WebGLTexture | null = null, snowHTex: WebGLTexture | null = null, snowCellTex: WebGLTexture | null = null;
-const snowHBuf = new Uint8Array(SNOW_GRID * SNOW_GRID);
+const snowHBuf = new Uint8Array(SNOW_GRID * SNOW_GRID * 2);
 function snowStir(s: number) { snow?.stir(s, snowUp); }
 $("bSnowStir").onclick = () => snowStir(1);
 /** 雪の粒・積雪・升目のテクスチャを送る（粒は 5 番、積雪は 6 番、升目は 7 番） */
@@ -320,7 +320,7 @@ function updateSnowTextures(gl: WebGL2RenderingContext, sg: SnowGlobe) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, SNOW_GRID, SNOW_GRID, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, SNOW_GRID, SNOW_GRID, 0, gl.RG, gl.UNSIGNED_BYTE, null);
     sg.hDirty = true;
   }
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -333,7 +333,7 @@ function updateSnowTextures(gl: WebGL2RenderingContext, sg: SnowGlobe) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, SNOW_BINS, SNOW_BINS, 0, gl.RGBA, gl.FLOAT, sg.cells);
   gl.activeTexture(gl.TEXTURE6);
   gl.bindTexture(gl.TEXTURE_2D, snowHTex);
-  if (sg.hDirty) { sg.heightBytes(snowHBuf); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_GRID, SNOW_GRID, gl.RED, gl.UNSIGNED_BYTE, snowHBuf); }
+  if (sg.hDirty) { sg.heightBytes(snowHBuf); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SNOW_GRID, SNOW_GRID, gl.RG, gl.UNSIGNED_BYTE, snowHBuf); }
   gl.activeTexture(gl.TEXTURE0);
 }
 
