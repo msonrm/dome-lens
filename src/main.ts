@@ -429,7 +429,6 @@ function sync() {
     el.value = String(v);
     el.parentElement!.querySelector("output")!.textContent = (digits < 0 ? String(v) : v.toFixed(digits)) + unit;
   }
-  if (ST.balls.teapot.teaMat > 5) ST.balls.teapot.teaMat = 0;   // 一時的にあった確認用の素材（6）を選んだままの人向け
   for (const [id, sc] of SELECTS) {
     const v = target(sc)[id];
     if (v !== undefined) $<HTMLSelectElement>(id).value = String(v);

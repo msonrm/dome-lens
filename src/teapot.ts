@@ -120,7 +120,7 @@ export function buildTeapot(): TeapotTex {
 export const TEAPOT_GLSL = `
 uniform highp sampler2D uTeaNode, uTeaTri;
 uniform int uTeaNodeN;       // BVH の節の数
-uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線
+uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム（透ける）、4 トゥーン、5 法線、6 ワイヤーフレーム（隠線消去）
 uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い）
 uniform int uTeaLights;     // 0 1 灯（部屋の光）、1 3 灯（見る人に固定：正面・補助・輪郭）
 // 横 1024 のテクスチャの i 番目。引数の sampler2D にも highp を付ける（付けないと精度が lowp 扱いになり、
@@ -240,21 +240,25 @@ vec3 teapotRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   if (hb.y <= 0.0) return bg;
   float tMin = max(hb.x, 0.0), tMax = hb.y + 1e-3;
   float t; int tri; vec2 bc;
-  if (uTeaMat == 3) {
-    // ワイヤーフレーム：視線が通るすべての面の辺を、手前から重ねる（奥の辺は暗く）
+  if (uTeaMat == 3 || uTeaMat == 6) {
+    // ワイヤーフレーム：3 は視線が通るすべての面の辺を、手前から重ねる（裏の辺は少し暗く）。
+    // 6 は隠線消去：いちばん手前の面の辺だけ描き、面は暗い色で塗って奥を隠す
+    bool hidden = uTeaMat == 6;
     float px = 0.7 * length(fwidth(q));          // 1 画素の大きさ（ティーポットの座標）
     vec3 acc = vec3(0.0); float tr = 1.0;
     float tm = tMin;
     for (int i = 0; i < 12; i++) {
       if (!teaHit(q, d, tm, tMax, t, tri, bc)) break;
+      if (hidden && i > 0) break;
       vec3 p = q + d * t;
       vec3 nl = teaNormal(tri, bc);
       bool front = dot(nl, d) < 0.0;
       float w = max(0.006, px);
       float a = 1.0 - smoothstep(w - px, w + px, teaWireDist(tri, p));
-      vec3 lc = front ? vec3(0.55, 0.95, 0.85) : vec3(0.18, 0.40, 0.40);
-      a *= front ? 1.0 : 0.8;
+      vec3 lc = front ? vec3(0.55, 0.95, 0.85) : vec3(0.30, 0.62, 0.58);
+      a *= front ? 1.0 : 0.9;
       acc += tr * a * lc; tr *= 1.0 - a;
+      if (hidden) { acc += tr * vec3(0.035, 0.06, 0.06); tr = 0.0; break; }
       tm = t + 1e-4;
       if (tr < 0.03) break;
     }
