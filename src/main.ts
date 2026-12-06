@@ -179,7 +179,7 @@ const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   pattern: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
   rd: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
   poly: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
-  sky: [["sky", "地平面を保って回る"], ["none", "動かない"]],
+  sky: [["sky", "回って正しい方位に戻る"], ["none", "動かない"]],
   mirror: [["none", "動かない"]],
   snow: [["wobble", "揺れて雪が舞う"], ["stir", "雪が舞う"], ["none", "動かない"]],
 };
@@ -401,7 +401,7 @@ function sync() {
   const r = ST.balls.rd;
   $<HTMLSelectElement>("rdPresetA").value = String(presetIndex(r.rdFA, r.rdKA));
   $<HTMLSelectElement>("rdPresetB").value = String(presetIndex(r.rdFB, r.rdKB));
-  toggle("bTilt", tiltOn, "傾きセンサー 動作中", "傾きセンサー");
+  toggle("bTilt", tiltOn, "傾きセンサー オン", "傾きセンサー オフ");
   toggle("bFlip", ST.balls.mirror.flipX, "左右反転 ON", "左右反転 OFF");
   toggle("bTouchDiag", touchDiag, "タッチ確認 ON", "タッチ確認 OFF");
   toggle("bWireReg", wires.registering, "登録を終える", "線を登録");
@@ -491,11 +491,28 @@ $("bFlip").onclick = () => { ST.balls.mirror.flipX = !ST.balls.mirror.flipX; syn
 function setCal(on: boolean) { calMode = on; placeRing(); sync(); if (!on) saveAll(); }
 $("bCal").onclick = () => setCal(!calMode);
 $("calDone").onclick = () => setCal(false);
+async function startTilt() {
+  try { await tilt.start(); tiltOn = true; A.tilt = true; }
+  catch (e) { tiltOn = false; A.tilt = false; hint.textContent = e instanceof Error ? e.message : String(e); }
+  sync(); saveAll();
+}
 $("bTilt").onclick = async () => {
-  if (tiltOn) { tilt.stop(); tiltOn = false; sync(); return; }
-  try { await tilt.start(); tiltOn = true; } catch (e) { hint.textContent = e instanceof Error ? e.message : String(e); }
-  sync();
+  if (tiltOn) { tilt.stop(); tiltOn = false; A.tilt = false; sync(); saveAll(); return; }
+  await startTilt();
 };
+// 前回センサーを使っていたら、開いたときに続ける。iOS / iPadOS は許可を求めるのに画面へのタッチが要るので、
+// 最初に触れたときに始める
+function resumeTilt() {
+  if (!A.tilt) return;
+  const DOE = DeviceOrientationEvent as unknown as { requestPermission?: unknown };
+  if (typeof DOE.requestPermission !== "function") { void startTilt(); return; }
+  hint.textContent = "画面のどこかに触れると傾きセンサーが始まります。";
+  const go = () => {
+    window.removeEventListener("touchend", go, true); window.removeEventListener("click", go, true);
+    if (!tiltOn) { hint.textContent = ""; void startTilt(); }
+  };
+  window.addEventListener("touchend", go, true); window.addEventListener("click", go, true);
+}
 $("bLightHere").onclick = () => {
   if (!tiltOn || !tilt.active) { hint.textContent = "先に傾きセンサーを有効にしてください。"; return; }
   // スマホの上端が向いている方位を光の方位にする
@@ -593,8 +610,16 @@ function frame(now: number) {
     const rx = rollBv.x * dt, ry = rollBv.y * dt;
     const fr = Math.exp(-dt / 1.5); rollBv.x *= fr; rollBv.y *= fr;
     if (Math.hypot(rx, ry) > 1e-7) rollB = { x: norm(rotateByVec(rollB.x, rx, ry)), y: norm(rotateByVec(rollB.y, rx, ry)), z: norm(rotateByVec(rollB.z, rx, ry)) };
-    // 天球：天頂軸まわりに回し、摩擦で止まる
-    skyPsi += skyPsiV * dt; skyPsiV *= Math.exp(-dt / 2.0);
+    // 天球：天頂軸まわりに回したあと、ばねで正しい方位（0）へゆっくり戻る。
+    // 何周しても近い方の向きから戻るよう、角度は ±180° に収める
+    {
+      const w0 = 2 * Math.PI * 0.12, zeta = 0.75;
+      const n = Math.max(1, Math.ceil(dt / (1 / 240))), h = dt / n;
+      for (let i = 0; i < n; i++) {
+        skyPsiV += (-w0 * w0 * skyPsi - 2 * zeta * w0 * skyPsiV) * h; skyPsi += skyPsiV * h;
+      }
+      skyPsi = Math.atan2(Math.sin(skyPsi), Math.cos(skyPsi));
+    }
   }
   let bx = xb, by = yb, bz = zb;
   if (A.ball === "sky") {
@@ -740,7 +765,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-resize(); sync(); wireStatus(); drawPads();
+resize(); sync(); wireStatus(); drawPads(); resumeTilt();
 saveAll();   // 以前の保存値から引き継いだ分もすぐ新しい形で保存する
 if (ballPat() === 4) void startCamera();
 requestAnimationFrame(frame);
