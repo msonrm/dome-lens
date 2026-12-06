@@ -63,7 +63,7 @@ export interface PolyBall extends BallCommon { polyKind: number; polyColor: numb
 export interface SnowBall extends BallCommon { snowN: number; snowFall: number; snowEvery: number }
 /** 球形コンパス：揺れの減衰（減衰比。小さいほど行き過ぎて長く揺れる） */
 export interface CompassBall extends BallCommon { compDamp: number }
-/** ティーポット：素材（0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線）、色、照明（0 1 灯、1 3 灯）、インカメラを映す */
+/** ティーポット：素材（0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム（透ける）、4 トゥーン、5 法線、6 ワイヤーフレーム（隠線消去））、色、照明（0 1 灯、1 3 灯）、インカメラを映す */
 export interface TeapotBall extends BallCommon, CamSettings { teaMat: number; teaColor: number; teaLights: number; teaCam: boolean }
 export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall }
 
