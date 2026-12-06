@@ -1,0 +1,366 @@
+// スノードーム：小球（透明なガラス球、中は水）の中に小さな家があり、雪の粒が舞って積もる
+//
+// 座標は小球に固定した座標（小球の半径を 1、z が小球の「上」）。家と地面は小球に固定し、
+// 雪は本当の重力の向きへ落ちる（小球が揺れると、小球の中では斜めに流れる）。
+// 雪の粒は CPU で動かし、舞っている粒の位置をテクスチャでシェーダに渡す。
+// 積もった粒は「上から見た積雪の量」の格子に足して描き（地面と屋根の上）、撹拌するとそこから舞い上がる。
+
+export type V3 = [number, number, number];
+
+/** 地面と家の寸法（小球の半径 1） */
+export const SNOW = {
+  G: -0.42,                                  // 地面の高さ
+  bx: 0.26, by: 0.20, bTop: -0.12,           // 家の壁（|x|<bx, |y|<by, G<z<bTop）
+  rx: 0.31, ry: 0.27, rBot: -0.145,          // 屋根（切妻、棟は x 方向）
+  ridge: 0.10, slope: 0.88,                  // 棟の高さと屋根の傾き（z = ridge − slope·|y|）
+  cx0: 0.10, cx1: 0.18, cy0: 0.05, cy1: 0.13, cBot: -0.05, cTop: 0.17,   // 煙突
+};
+const S = SNOW;
+export const SNOW_GRID = 48;               // 積雪の格子（上から見た x, y ∈ [−1, 1]）
+export const SNOW_MAX = 1024;              // 粒の数の上限
+// 描画の高速化：舞っている粒を、見る向きに垂直な面に投影した 16×16 の升目に振り分け、
+// 画素ごとには自分の視線が通る升目の粒だけを調べる。視線の向きのばらつきと粒の大きさの分、升目の外側にも入れる
+export const SNOW_BINS = 16;
+export const SNOW_LIST_W = 1024, SNOW_LIST_H = 4;   // 升目ごとに並べた粒（重複を含む）のテクスチャ
+const BIN_MARGIN = 0.11;
+
+const inRoof = (x: number, y: number, z: number) =>
+  Math.abs(x) < S.rx && Math.abs(y) < S.ry && z > S.rBot && z < S.ridge - S.slope * Math.abs(y);
+const inBody = (x: number, y: number, z: number) => Math.abs(x) < S.bx && Math.abs(y) < S.by && z < S.bTop;
+const inChim = (x: number, y: number, z: number) => x > S.cx0 && x < S.cx1 && y > S.cy0 && y < S.cy1 && z > S.cBot && z < S.cTop;
+/** 上から見た (x, y) での一番上の面の高さ */
+function topZ(x: number, y: number): number {
+  let z = S.G;
+  if (Math.abs(x) < S.rx && Math.abs(y) < S.ry) z = Math.max(z, S.ridge - S.slope * Math.abs(y));
+  if (x > S.cx0 && x < S.cx1 && y > S.cy0 && y < S.cy1) z = Math.max(z, S.cTop);
+  return z;
+}
+
+export class SnowGlobe {
+  n = 0;
+  pos = new Float32Array(SNOW_MAX * 4);     // x, y, z, 粒ごとの乱数
+  vel = new Float32Array(SNOW_MAX * 3);
+  settled = new Uint8Array(SNOW_MAX);
+  cell = new Int32Array(SNOW_MAX);
+  H = new Float32Array(SNOW_GRID * SNOW_GRID);   // 積もった量（粒の数をならした重み）
+  hDirty = true;
+  omega: V3 = [0, 0, 0];                     // 水の渦（角速度、rad/s）
+  turb = 0;                                  // 水の乱れの強さ
+  time = 0;
+  sinceStir = 0;
+  /** 升目ごとに並べた舞っている粒と、升目の (先頭, 数) */
+  packed = new Float32Array(SNOW_LIST_W * SNOW_LIST_H * 4);
+  cells = new Float32Array(SNOW_BINS * SNOW_BINS * 4);
+  listLen = 0;
+  flying = 0;
+  e1: V3 = [1, 0, 0]; e2: V3 = [0, 1, 0];   // 升目の面の 2 軸（小球の座標）
+  private binOf = new Int32Array(SNOW_MAX * 4);   // 粒ごとの升目の範囲 x0, x1, y0, y1
+  private fill = new Int32Array(SNOW_BINS * SNOW_BINS);
+
+  constructor(n: number) { this.setCount(n); this.stir(1, [0, 0, 1], true); }
+
+  setCount(n: number) {
+    n = Math.max(0, Math.min(SNOW_MAX, Math.round(n)));
+    for (let i = this.n; i < n; i++) {
+      // 新しい粒は地面に積もった状態で足す
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.85;
+      const x = r * Math.cos(a), y = r * Math.sin(a);
+      this.pos.set([x, y, topZ(x, y), Math.random()], i * 4);
+      this.vel.set([0, 0, 0], i * 3);
+      this.settle(i);
+    }
+    for (let i = n; i < this.n; i++) if (this.settled[i]) this.unsettle(i);
+    this.n = n;
+  }
+
+  private deposit(c: number, k: number) {
+    const N = SNOW_GRID, cx = c % N, cy = (c / N) | 0;
+    // 5×5 のなだらかな山（σ ≈ 1.2 マス）で足して、粒が少なくてもまだらになりすぎないようにする
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= N || y >= N) continue;
+      const w = Math.exp(-(dx * dx + dy * dy) / (2 * 1.44));
+      this.H[y * N + x] = Math.max(0, this.H[y * N + x] + w * k);
+    }
+    this.hDirty = true;
+  }
+  private settle(i: number) {
+    const N = SNOW_GRID, p = i * 4;
+    const gx = Math.max(0, Math.min(N - 1, Math.floor((this.pos[p] * 0.5 + 0.5) * N)));
+    const gy = Math.max(0, Math.min(N - 1, Math.floor((this.pos[p + 1] * 0.5 + 0.5) * N)));
+    this.settled[i] = 1; this.cell[i] = gy * N + gx;
+    this.deposit(this.cell[i], 1);
+  }
+  private unsettle(i: number) { this.settled[i] = 0; this.deposit(this.cell[i], -1); }
+
+  /** 撹拌：積もった粒を強さ s（0〜1）の割合で舞い上げ、水に渦と乱れを起こす。up は小球の座標での上 */
+  stir(s: number, up: V3, all = false) {
+    s = Math.max(0, Math.min(1, s));
+    const a = Math.random() * Math.PI * 2;
+    // 渦は主に上下の軸まわり、少し傾ける
+    const ax: V3 = [up[0] + 0.5 * Math.cos(a), up[1] + 0.5 * Math.sin(a), up[2]];
+    const sg = Math.random() < 0.5 ? -1 : 1;
+    for (let k = 0; k < 3; k++) this.omega[k] += ax[k] * 2.2 * s * sg;
+    this.turb = Math.min(1.2, this.turb + 0.7 * s);
+    for (let i = 0; i < this.n; i++) {
+      if (!this.settled[i] || (!all && Math.random() > s)) continue;
+      this.unsettle(i);
+      const p = i * 4, v = i * 3, k = 0.35 + 0.65 * Math.random();
+      this.pos[p] += up[0] * 0.02; this.pos[p + 1] += up[1] * 0.02; this.pos[p + 2] += up[2] * 0.02;
+      this.vel[v] = up[0] * k * s + (Math.random() - 0.5) * 0.5 * s;
+      this.vel[v + 1] = up[1] * k * s + (Math.random() - 0.5) * 0.5 * s;
+      this.vel[v + 2] = up[2] * k * s + (Math.random() - 0.5) * 0.5 * s;
+    }
+    this.sinceStir = 0;
+  }
+
+  /** dt 秒進める。up は小球の座標での本当の上、fall は落ちる速さ（半径/秒）、view は見る向き（小球の座標） */
+  step(dt: number, up: V3, fall: number, view: V3 = [0, 0, -1]) {
+    this.time += dt; this.sinceStir += dt;
+    const t = this.time, om = this.omega, K = this.turb * 0.45;
+    const relax = 1 - Math.exp(-dt / 0.25);
+    for (let i = 0; i < this.n; i++) {
+      if (this.settled[i]) continue;
+      const p = i * 4, v = i * 3;
+      let x = this.pos[p], y = this.pos[p + 1], z = this.pos[p + 2];
+      const seed = this.pos[p + 3];
+      // 水の流れ：渦（ω × r）と乱れ。粒ごとに落ちる速さを少し変え、ゆらゆら揺らす
+      const vt = fall * (0.65 + 0.7 * seed);
+      const wob = 0.25 * fall;
+      const ux = om[1] * z - om[2] * y + K * (Math.sin(2.7 * y + 1.3 * t) + Math.sin(3.1 * z - 0.7 * t + 1.0)) + wob * Math.sin(t * (1.5 + seed) + seed * 40);
+      const uy = om[2] * x - om[0] * z + K * (Math.sin(2.9 * z + 1.1 * t + 2.0) + Math.sin(3.3 * x + 0.9 * t)) + wob * Math.cos(t * (1.3 + seed) + seed * 70);
+      const uz = om[0] * y - om[1] * x + K * (Math.sin(2.5 * x - 1.2 * t + 4.0) + Math.sin(3.7 * y + 0.8 * t + 3.0));
+      this.vel[v] += (ux - up[0] * vt - this.vel[v]) * relax;
+      this.vel[v + 1] += (uy - up[1] * vt - this.vel[v + 1]) * relax;
+      this.vel[v + 2] += (uz - up[2] * vt - this.vel[v + 2]) * relax;
+      x += this.vel[v] * dt; y += this.vel[v + 1] * dt; z += this.vel[v + 2] * dt;
+      // ガラスの内側に留める
+      const r = Math.hypot(x, y, z), rm = 0.965;
+      if (r > rm) {
+        const nx = x / r, ny = y / r, nz = z / r;
+        x = nx * rm; y = ny * rm; z = nz * rm;
+        const vn = this.vel[v] * nx + this.vel[v + 1] * ny + this.vel[v + 2] * nz;
+        if (vn > 0) { this.vel[v] -= vn * nx; this.vel[v + 1] -= vn * ny; this.vel[v + 2] -= vn * nz; }
+      }
+      // 地面・屋根・煙突の上に止まる。家の横にぶつかったら外へ押し出す
+      const calm = this.turb < 0.3 || Math.random() < 0.15;
+      if (z < S.G) {
+        if (calm) { this.pos.set([x, y, S.G], p); this.settle(i); continue; }
+        z = S.G + 0.005; this.vel[v + 2] = Math.abs(this.vel[v + 2]) * 0.3;
+      } else if (inBody(x, y, z) || inRoof(x, y, z) || inChim(x, y, z)) {
+        const top = topZ(x, y);
+        if (top - z < 0.05 && calm) { this.pos.set([x, y, top], p); this.settle(i); continue; }
+        // 近い側面へ押し出す
+        const hx = inChim(x, y, z) ? (x > (S.cx0 + S.cx1) / 2 ? S.cx1 - x : x - S.cx0) : (inBody(x, y, z) ? S.bx : S.rx) - Math.abs(x);
+        const hy = (inBody(x, y, z) ? S.by : S.ry) - Math.abs(y);
+        if (hx < hy) { x += Math.sign(x || 1) * (hx + 0.005); this.vel[v] *= -0.2; }
+        else { y += Math.sign(y || 1) * (hy + 0.005); this.vel[v + 1] *= -0.2; }
+      }
+      this.pos[p] = x; this.pos[p + 1] = y; this.pos[p + 2] = z;
+    }
+    // 渦と乱れは時間とともに静まる
+    const dw = Math.exp(-dt / 3.0);
+    om[0] *= dw; om[1] *= dw; om[2] *= dw;
+    this.turb *= Math.exp(-dt / 2.5);
+    this.binFlying(view);
+  }
+
+  /** 舞っている粒を、見る向きに垂直な面の升目に振り分ける（数えてから並べる） */
+  private binFlying(view: V3) {
+    const B = SNOW_BINS, cap = SNOW_LIST_W * SNOW_LIST_H;
+    const vl = Math.hypot(view[0], view[1], view[2]) || 1;
+    const v: V3 = [view[0] / vl, view[1] / vl, view[2] / vl];
+    const a: V3 = Math.abs(v[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let e1: V3 = [v[1] * a[2] - v[2] * a[1], v[2] * a[0] - v[0] * a[2], v[0] * a[1] - v[1] * a[0]];
+    const l1 = Math.hypot(e1[0], e1[1], e1[2]); e1 = [e1[0] / l1, e1[1] / l1, e1[2] / l1];
+    const e2: V3 = [v[1] * e1[2] - v[2] * e1[1], v[2] * e1[0] - v[0] * e1[2], v[0] * e1[1] - v[1] * e1[0]];
+    this.e1 = e1; this.e2 = e2;
+    const cnt = this.fill; cnt.fill(0);
+    const toCell = (u: number) => Math.floor((u * 0.5 + 0.5) * B);
+    let m = 0;
+    for (let i = 0; i < this.n; i++) {
+      if (this.settled[i]) continue;
+      const p = i * 4, x = this.pos[p], y = this.pos[p + 1], z = this.pos[p + 2];
+      const u = x * e1[0] + y * e1[1] + z * e1[2], w = x * e2[0] + y * e2[1] + z * e2[2];
+      const x0 = Math.max(0, toCell(u - BIN_MARGIN)), x1 = Math.min(B - 1, toCell(u + BIN_MARGIN));
+      const y0 = Math.max(0, toCell(w - BIN_MARGIN)), y1 = Math.min(B - 1, toCell(w + BIN_MARGIN));
+      this.binOf.set([x0, x1, y0, y1], i * 4);
+      for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) cnt[cy * B + cx]++;
+      m++;
+    }
+    this.flying = m;
+    // 先頭の位置（入りきらない分は捨てる）
+    let start = 0;
+    for (let c = 0; c < B * B; c++) {
+      const k = Math.min(cnt[c], cap - start);
+      this.cells[c * 4] = start; this.cells[c * 4 + 1] = k;
+      cnt[c] = start; start += k;
+    }
+    this.listLen = start;
+    for (let i = 0; i < this.n; i++) {
+      if (this.settled[i]) continue;
+      const [x0, x1, y0, y1] = this.binOf.subarray(i * 4, i * 4 + 4);
+      for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+        const c = cy * B + cx, j = cnt[c];
+        if (j >= this.cells[c * 4] + this.cells[c * 4 + 1]) continue;
+        this.packed.set(this.pos.subarray(i * 4, i * 4 + 4), j * 4); cnt[c] = j + 1;
+      }
+    }
+  }
+
+  /** 積雪の格子を 0〜255 の濃さにする（シェーダで地面と屋根の雪の量として読む） */
+  heightBytes(out: Uint8Array) {
+    for (let i = 0; i < this.H.length; i++) out[i] = Math.round(255 * (1 - Math.exp(-this.H[i] * 0.9)));
+    this.hDirty = false;
+  }
+}
+
+// ---------- シェーダ（sphereScene.ts に埋め込む） ----------
+const f = (v: number) => v.toFixed(4);
+export const SNOW_GLSL = `
+uniform highp sampler2D uSnowP;                       // 升目ごとに並べた舞っている雪の粒（x, y, z, 乱数）
+uniform highp sampler2D uSnowCell;                    // 升目の (先頭, 数)
+uniform vec3 uSnowE1, uSnowE2;                        // 升目の面の 2 軸（小球の座標）
+uniform sampler2D uSnowH;                              // 積もった雪の量（上から見た x, y）
+uniform float uTime;
+const float SG = ${f(S.G)};
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// 凸な立体（平面 dot(n, p) ≤ c の積）を 1 枚ずつ切る
+void clipP(vec3 q, vec3 d, vec3 n, float c, inout float tn, inout float tf, inout vec3 nn){
+  float dn = dot(n, d), dist = c - dot(n, q);
+  if (abs(dn) < 1e-7) { if (dist < 0.0) tn = 1e9; return; }
+  float s = dist / dn;
+  if (dn < 0.0) { if (s > tn) { tn = s; nn = n; } } else tf = min(tf, s);
+}
+void boxClip(vec3 q, vec3 d, vec3 lo, vec3 hi, inout float tn, inout float tf, inout vec3 nn){
+  clipP(q, d, vec3(1, 0, 0), hi.x, tn, tf, nn); clipP(q, d, vec3(-1, 0, 0), -lo.x, tn, tf, nn);
+  clipP(q, d, vec3(0, 1, 0), hi.y, tn, tf, nn); clipP(q, d, vec3(0, -1, 0), -lo.y, tn, tf, nn);
+  clipP(q, d, vec3(0, 0, 1), hi.z, tn, tf, nn); clipP(q, d, vec3(0, 0, -1), -lo.z, tn, tf, nn);
+}
+// 家との交差：一番近い t、法線、部位（1 壁、2 屋根、3 煙突）
+int houseHit(vec3 q, vec3 d, out float tBest, out vec3 nBest){
+  tBest = 1e9; int id = 0;
+  float tn = -1e9, tf = 1e9; vec3 nn = vec3(0.0);
+  boxClip(q, d, vec3(${f(-S.bx)}, ${f(-S.by)}, SG - 0.01), vec3(${f(S.bx)}, ${f(S.by)}, ${f(S.bTop)}), tn, tf, nn);
+  if (tn < tf && tn > 0.0 && tn < tBest) { tBest = tn; nBest = nn; id = 1; }
+  tn = -1e9; tf = 1e9;
+  boxClip(q, d, vec3(${f(-S.rx)}, ${f(-S.ry)}, ${f(S.rBot)}), vec3(${f(S.rx)}, ${f(S.ry)}, 1.0), tn, tf, nn);
+  float k = inversesqrt(1.0 + ${f(S.slope * S.slope)});
+  clipP(q, d, vec3(0.0, ${f(S.slope)}, 1.0) * k, ${f(S.ridge)} * k, tn, tf, nn);
+  clipP(q, d, vec3(0.0, ${f(-S.slope)}, 1.0) * k, ${f(S.ridge)} * k, tn, tf, nn);
+  if (tn < tf && tn > 0.0 && tn < tBest) { tBest = tn; nBest = nn; id = 2; }
+  tn = -1e9; tf = 1e9;
+  boxClip(q, d, vec3(${f(S.cx0)}, ${f(S.cy0)}, ${f(S.cBot)}), vec3(${f(S.cx1)}, ${f(S.cy1)}, ${f(S.cTop)}), tn, tf, nn);
+  if (tn < tf && tn > 0.0 && tn < tBest) { tBest = tn; nBest = nn; id = 3; }
+  return id;
+}
+float snowAmt(vec2 xy){ return texture(uSnowH, xy * 0.5 + 0.5).r; }
+// 積もった雪の色：ところどころ光の向きで瞬く
+vec3 snowCol(vec2 xy, float lam){
+  vec2 g = floor(xy * 70.0);
+  float h = hash12(g);
+  float tw = step(0.93, h) * pow(0.5 + 0.5 * sin(uTime * (1.5 + 3.0 * h) + h * 60.0), 10.0);
+  return vec3(0.93, 0.95, 1.0) * (0.35 + 0.7 * lam) + vec3(1.0, 0.97, 0.9) * tw * 1.4;
+}
+// 家の壁の模様：窓（暖かい色で光る）と扉。p は壁の上の点、n は壁の法線
+vec3 wallCol(vec3 p, vec3 n, out float glow){
+  glow = 0.0;
+  vec3 c = vec3(0.60, 0.20, 0.15);
+  float zz = p.z - SG;
+  if (abs(n.y) > 0.5) {
+    // 長い面：窓 2 つ、手前（−y）は真ん中に扉
+    float ax = abs(p.x);
+    if (abs(ax - 0.15) < 0.045 && abs(zz - 0.18) < 0.045) glow = 1.0;
+    if (n.y < 0.0 && ax < 0.045 && zz < 0.17) c = vec3(0.28, 0.16, 0.10);
+  } else if (abs(n.x) > 0.5) {
+    if (abs(p.y) < 0.05 && abs(zz - 0.16) < 0.05) glow = 1.0;
+  }
+  // 窓枠
+  if (glow > 0.0) {
+    vec2 w = abs(n.y) > 0.5 ? vec2(abs(abs(p.x) - 0.15), abs(zz - 0.18)) : vec2(abs(p.y), abs(zz - 0.16));
+    if (min(w.x, w.y) < 0.006) { glow = 0.0; c = vec3(0.9, 0.88, 0.8); }
+  }
+  return c;
+}
+vec3 snowRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
+  vec3 C = vec3(0.0, 0.0, uCz);
+  vec2 hs = hitSphere(ro, rd, C, uR);
+  vec3 Wp = ro + rd * max(hs.y, 0.0);
+  vec3 col = Wp.z > uZb + 0.01 ? vec3(0.01, 0.012, 0.02) : wallShade(Wp, L);
+  float R = uInnerR;
+  // 粒の大きさの下限（画面の 1 画素ぶん）
+  vec3 qr = vec3(dot(ro - C, uBx), dot(ro - C, uBy), dot(ro - C, uBz)) / R;
+  float pix = length(fwidth(qr)) * 0.9;
+  vec2 hb = hitSphere(ro, rd, C, R);
+  if (hb.x <= 0.0) return col;
+  // 小球の座標
+  vec3 q = vec3(dot(ro - C, uBx), dot(ro - C, uBy), dot(ro - C, uBz)) / R;
+  vec3 d = vec3(dot(rd, uBx), dot(rd, uBy), dot(rd, uBz));
+  vec3 Ll = vec3(dot(L, uBx), dot(L, uBy), dot(L, uBz));
+  vec3 Vl = -d;
+  float s0 = hb.x / R, s1 = hb.y / R;
+  vec3 pIn = q + d * s0;
+  vec3 inner = col * vec3(0.86, 0.92, 1.0);   // 水を通して見える奥
+  float sEnd = s1;
+  if (pIn.z < SG) {
+    // 底の土台（地面より下）はガラス越しに見える土の塊
+    vec3 nb = normalize(pIn);
+    inner = vec3(0.17, 0.20, 0.17) * (0.3 + 0.7 * max(dot(nb, Ll), 0.0));
+    sEnd = s0;
+  } else {
+    float th; vec3 nh;
+    int id = houseHit(q, d, th, nh);
+    float tg = d.z < 0.0 ? (SG - q.z) / d.z : 1e9;
+    if (id > 0 && th < s1 && th < tg) {
+      vec3 p = q + d * th;
+      float lam = max(dot(nh, Ll), 0.0);
+      vec3 c; float glow = 0.0;
+      if (id == 1) c = wallCol(p, nh, glow);
+      else if (id == 2) c = abs(nh.x) > 0.5 ? vec3(0.52, 0.18, 0.13) : vec3(0.22, 0.20, 0.23);
+      else c = vec3(0.55, 0.30, 0.22);
+      vec3 sh = c * (0.28 + 0.72 * lam);
+      if (nh.z > 0.3) sh = mix(sh, snowCol(p.xy, lam), smoothstep(0.02, 0.85, snowAmt(p.xy)));
+      inner = sh + vec3(1.0, 0.72, 0.35) * glow * 1.1;
+      sEnd = th;
+    } else if (tg < s1) {
+      vec3 p = q + d * tg;
+      float lam = max(Ll.z, 0.0);
+      // 家の灯りが地面を照らす
+      float near = exp(-pow(max(length(max(abs(p.xy) - vec2(${f(S.bx)}, ${f(S.by)}), 0.0)), 0.0) / 0.12, 2.0));
+      vec3 g = vec3(0.20, 0.26, 0.21) * (0.3 + 0.7 * lam);
+      g = mix(g, snowCol(p.xy, lam), smoothstep(0.02, 0.85, snowAmt(p.xy)));
+      inner = g + vec3(1.0, 0.7, 0.35) * near * 0.12;
+      sEnd = tg;
+    }
+  }
+  col = inner;
+  // 舞っている雪：視線のそばを通る粒を、手前にあるものだけ光らせる
+  vec3 acc = vec3(0.0);
+  // 視線が球の中心にいちばん近づく点で、升目を決める
+  vec3 pc = q + d * dot(-q, d);
+  ivec2 cc = clamp(ivec2(floor((vec2(dot(pc, uSnowE1), dot(pc, uSnowE2)) * 0.5 + 0.5) * ${SNOW_BINS}.0)), ivec2(0), ivec2(${SNOW_BINS - 1}));
+  vec4 cell = texelFetch(uSnowCell, cc, 0);
+  int i0 = int(cell.x + 0.5), nC = int(cell.y + 0.5);
+  for (int k = 0; k < ${SNOW_MAX}; k++) {
+    if (k >= nC) break;
+    int i = i0 + k;
+    vec4 P = texelFetch(uSnowP, ivec2(i % ${SNOW_LIST_W}, i / ${SNOW_LIST_W}), 0);
+    vec3 w = P.xyz - q;
+    float t = dot(w, d);
+    if (t < s0 || t > sEnd) continue;
+    float d2 = dot(w, w) - t * t;
+    float r = max(0.012 + 0.008 * P.w, pix);
+    if (d2 > r * r * 6.0) continue;
+    float a = exp(-d2 / (r * r)) * min(1.0, (0.012 + 0.008 * P.w) / r * 1.6);
+    float tw = pow(0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * P.w) + P.w * 80.0), 12.0);
+    vec3 c = P.w > 0.88 ? vec3(1.0, 0.86, 0.55) : vec3(0.92, 0.95, 1.0);
+    acc += c * a * (0.6 + 2.2 * tw);
+  }
+  col += acc;
+  // 手前のガラス：照りと縁
+  vec3 nF = normalize(ro + rd * hb.x - C);
+  col += pow(max(dot(nF, normalize(L + V)), 0.0), 140.0) * 0.7;
+  col += pow(1.0 - max(dot(nF, V), 0.0), 4.0) * 0.15;
+  return col;
+}
+`;
