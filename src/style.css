@@ -2,7 +2,17 @@ html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px/
 #gl { position: fixed; left: 0; top: 0; display: block; touch-action: none; }
 #ring { position: fixed; border: 1.5px dashed #ff0; border-radius: 50%; pointer-events: none; box-sizing: border-box; display: none; }
 #ring::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #ff0; }
-#ui { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(18, 18, 22, .94); padding: 8px 12px 12px; max-height: 55vh; overflow: auto; touch-action: pan-y; border-top: 1px solid #333; }
+#ui { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(18, 18, 22, .94); padding: 8px 12px 0; border-top: 1px solid #333; display: flex; flex-direction: column; max-height: 60vh; }
+#ui.top { top: 0; bottom: auto; border-top: 0; border-bottom: 1px solid #333; }
+#toolbar { display: flex; flex-direction: column; flex: none; }
+#tabBody { overflow: auto; touch-action: pan-y; padding-bottom: 12px; flex: 1 1 auto; min-height: 0; }
+.tabs { display: flex; gap: 4px; margin: 4px 0 6px; }
+.tabs button { flex: 1; }
+#toolbar .row { flex-wrap: nowrap; }
+#toolbar .row button { padding: 7px 8px; white-space: nowrap; }
+#domeSel { flex: 1 1 auto; min-width: 0; }
+input[type="text"] { background: #2a2a32; color: #eee; border: 1px solid #444; border-radius: 8px; padding: 6px 8px; font: inherit; flex: 1; min-width: 8em; }
+#calDone { position: fixed; left: 10px; top: 10px; display: none; background: rgba(60, 60, 20, .85); border-color: #aa4; }
 #ui.hidden { display: none; }
 .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
 button, select { background: #2a2a32; color: #eee; border: 1px solid #444; border-radius: 8px; padding: 7px 10px; font: inherit; }

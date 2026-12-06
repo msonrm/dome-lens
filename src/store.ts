@@ -1,0 +1,149 @@
+// 設定の保存
+//
+// 3 つの範囲に分けて端末に保存する。
+// - アプリ全体：光、見る距離、センサーの向き、カメラの画角と左右の向き、パネルの位置
+// - ドームごと：寸法と素材、画面上の位置、金属線の登録、カメラの位置（ドームの中心から見た位置）
+// - 小球の種類ごと：大きさ・向き・触れたときの動き・内壁の模様と、種類ごとの見た目
+// 値を変えるたびに丸ごと保存する。以前の保存値（domeLens.v1 / domeLens.sphere.v1）は最初の 1 回だけ引き継ぐ。
+
+import type { OpticsParams } from "./optics";
+import type { Pad } from "./wires";
+
+export interface AppSettings {
+  panelPos: "bottom" | "top";
+  lightAz: number;        // センサーなし：画面上で光が来る向き（度）
+  lightElev: number;      // 光の高さ（度）
+  lightBearing: number;   // センサー使用中：光の方位（北から時計回り、度）
+  D: number;              // 見る距離（mm）
+  sensorRot: string;      // センサーの向きの補正（"auto" か、自動に足す角度）
+  fxRatio: number;        // インカメラの焦点距離 ÷ 映像の長辺
+  flipX: boolean;         // インカメラの映像の左右の向き
+  domeId: string;         // 選んでいるドーム
+  ball: BallType;         // 選んでいる小球の種類
+  tab: "dome" | "ball" | "all";
+}
+
+export interface DomeProfile extends OpticsParams {
+  id: string; name: string;
+  cal: { cx: number; cy: number; diam: number } | null;   // 画面上のドームの位置（CSS px）
+  pads: Pad[];            // 金属線につながるパッドの位置
+  wireInvert: boolean;    // なぞった向きと回る向きを反転
+  wireGain: number;       // 回す強さ
+  camX: number; camY: number;   // ドームの中心から見たインカメラの位置（mm、x 右・y 上）
+}
+
+export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly";
+/** 触れたときの動き：揺れて戻る／回ったまま／地平面を保って回る（天球）／なし */
+export type TouchMode = "wobble" | "spin" | "sky" | "none";
+
+export interface BallCommon {
+  ratio: number;          // 小球の大きさ（外殻の半径に対する比）
+  lat: number;            // 上に来る緯度（度）
+  spd: number;            // 自転の速さ（度/秒）
+  followTau: number;      // 端末を水平に回したとき、小球が追いつくまでの時間（秒）
+  touch: TouchMode;
+  wallPat: number;        // 内壁の模様
+}
+export interface PatternBall extends BallCommon { pat: number }   // 0 経緯線、1 チェッカー、2 無地
+export interface RdBall extends BallCommon {
+  rdRes: number; rdSteps: number;
+  rdFA: number; rdKA: number; rdFB: number; rdKB: number;
+  rdVary: number; rdAxisTilt: number; rdBlend: number;
+}
+export interface MirrorBall extends BallCommon { spread: number; camSat: number }
+export interface SkyBall extends BallCommon { skyMode: "now" | "set"; skyTime: string; belowDark: number }
+export interface PolyBall extends BallCommon { polyKind: number; polyColor: number; polyAlpha: number }
+export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall }
+
+export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
+
+const common = (o: Partial<BallCommon> = {}): BallCommon =>
+  ({ ratio: 0.6, lat: 35, spd: 6, followTau: 3, touch: "wobble", wallPat: 1, ...o });
+
+export const DEFAULT_DOME: Omit<DomeProfile, "id" | "name"> = {
+  d: 28, h: 14, n: 1.53, n2: 1.33, gap: 0, glass: 0.7,
+  cal: null, pads: [], wireInvert: false, wireGain: 1, camX: 0, camY: 50,
+};
+
+function defaults(): Store {
+  return {
+    app: {
+      panelPos: "bottom", lightAz: 135, lightElev: 55, lightBearing: 315, D: 300, sensorRot: "auto",
+      fxRatio: 0.57, flipX: false, domeId: "d1", ball: "pattern", tab: "ball",
+    },
+    domes: [{ id: "d1", name: "ドーム 1", ...DEFAULT_DOME }],
+    balls: {
+      pattern: { ...common(), pat: 0 },
+      rd: { ...common({ touch: "spin" }), rdRes: 192, rdSteps: 12, rdFA: 0.029, rdKA: 0.057, rdFB: 0.035, rdKB: 0.065, rdVary: 1, rdAxisTilt: 90, rdBlend: 0.25 },
+      mirror: { ...common({ touch: "none" }), spread: 2.0, camSat: 1.0 },
+      sky: { ...common({ touch: "sky" }), skyMode: "now", skyTime: "", belowDark: 0.75 },
+      poly: { ...common(), polyKind: 15, polyColor: 0, polyAlpha: 1 },
+    },
+  };
+}
+
+const KEY = "domeLens.v2";
+
+/** 既定値に、保存値のうち既定値にあるキーだけを重ねる（型の違うものは捨てる） */
+function merge<T extends object>(base: T, saved: unknown): T {
+  if (!saved || typeof saved !== "object") return base;
+  const out = { ...base } as Record<string, unknown>;
+  for (const k of Object.keys(base)) {
+    const v = (saved as Record<string, unknown>)[k];
+    const b = (base as Record<string, unknown>)[k];
+    if (v === undefined) continue;
+    if (b === null || v === null || typeof v === typeof b) out[k] = v;
+  }
+  return out as T;
+}
+
+/** 以前の保存値（ドームの設定と、ガラス球のページの設定）から組み立てる */
+function migrate(st: Store): Store {
+  let S: Record<string, unknown> = {}, P: Record<string, unknown> = {};
+  try { S = JSON.parse(localStorage.getItem("domeLens.v1") ?? "{}") ?? {}; } catch { /* なし */ }
+  try { P = JSON.parse(localStorage.getItem("domeLens.sphere.v1") ?? "{}") ?? {}; } catch { /* なし */ }
+  st.app = merge(st.app, { ...P, fxRatio: S.fxRatio, flipX: S.flipX });
+  if (st.app.sensorRot === "0") st.app.sensorRot = "auto";
+  st.domes[0] = merge(st.domes[0], { ...S, pads: P.pads, wireInvert: P.wireInvert, wireGain: P.wireGain, id: "d1", name: "ドーム 1" });
+  const bp = typeof P.ballPat === "number" ? P.ballPat : 0;
+  const kinds: BallType[] = ["pattern", "pattern", "pattern", "rd", "mirror", "sky", "poly"];
+  st.app.ball = kinds[bp] ?? "pattern";
+  for (const k of Object.keys(st.balls) as BallType[]) {
+    const b = st.balls[k] as unknown as Record<string, unknown>;
+    // 共通の値と種類ごとの値は、以前は全種類で共用だったのでそのまま配る（触れたときの動きは種類ごとの既定のまま）
+    const keep = b.touch;
+    Object.assign(b, merge(b, P));
+    b.touch = keep;
+  }
+  st.balls.pattern.pat = bp <= 2 ? bp : 0;
+  return st;
+}
+
+export function loadStore(): Store {
+  const st = defaults();
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(KEY); } catch { /* 保存領域が使えない環境では既定値で動く */ }
+  if (raw === null) return migrate(st);
+  try {
+    const j = JSON.parse(raw) as Partial<Store>;
+    st.app = merge(st.app, j.app);
+    if (Array.isArray(j.domes) && j.domes.length) {
+      st.domes = j.domes.map((d, i) => merge({ id: `d${i + 1}`, name: `ドーム ${i + 1}`, ...DEFAULT_DOME }, d));
+    }
+    for (const k of Object.keys(st.balls) as BallType[]) {
+      (st.balls as unknown as Record<string, object>)[k] = merge(st.balls[k], (j.balls as unknown as Record<string, unknown> | undefined)?.[k]);
+    }
+  } catch { /* 壊れていれば既定値 */ }
+  if (!st.domes.some(d => d.id === st.app.domeId)) st.app.domeId = st.domes[0].id;
+  return st;
+}
+
+export function saveStore(st: Store) {
+  try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* 無視 */ }
+}
+
+export function newDomeId(st: Store): string {
+  let i = st.domes.length + 1;
+  while (st.domes.some(d => d.id === `d${i}`)) i++;
+  return `d${i}`;
+}
