@@ -84,7 +84,7 @@ function defaults(): Store {
       mirror: { ...common({ touch: "none" }), spread: 2.0, camSat: 1.0, camX: 0, camY: 50, fxRatio: 0.57, flipX: false },
       sky: { ...common({ touch: "sky" }), skyMode: "now", skyTime: "", belowDark: 0.75 },
       poly: { ...common(), polyKind: 15, polyColor: 0, polyAlpha: 1 },
-      snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 400, snowFall: 0.08, snowEvery: 40 },
+      snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 600, snowFall: 0.08, snowEvery: 40 },
     },
   };
 }
@@ -150,6 +150,9 @@ export function loadStore(): Store {
     }
   } catch { /* 壊れていれば既定値 */ }
   if (!st.domes.some(d => d.id === st.app.domeId)) st.app.domeId = st.domes[0].id;
+  // 雪の量の選択肢を 1.5 倍にした（200/400/700 → 300/600/1050）：以前の保存値を対応する値に
+  const oldN: Record<number, number> = { 200: 300, 400: 600, 700: 1050 };
+  if (oldN[st.balls.snow.snowN]) st.balls.snow.snowN = oldN[st.balls.snow.snowN];
   return st;
 }
 

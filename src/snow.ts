@@ -20,11 +20,11 @@ export const SNOW = {
 const S = SNOW;
 /** 積もった粒の円の半径（小球の半径 1） */
 export const SNOW_SR = 0.017;
-export const SNOW_MAX = 1024;              // 粒の数の上限
+export const SNOW_MAX = 1100;              // 粒の数の上限
 // 描画の高速化：舞っている粒を、見る向きに垂直な面に投影した 16×16 の升目に振り分け、
 // 画素ごとには自分の視線が通る升目の粒だけを調べる。視線の向きのばらつきと粒の大きさの分、升目の外側にも入れる
 export const SNOW_BINS = 16;
-export const SNOW_LIST_W = 1024, SNOW_LIST_H = 4;   // 升目ごとに並べた粒（重複を含む）のテクスチャ
+export const SNOW_LIST_W = 1024, SNOW_LIST_H = 8;   // 升目ごとに並べた粒（重複を含む）のテクスチャ
 const BIN_MARGIN = 0.11;
 // 積もった粒も、上から見た x, y の 16×16 の升目に振り分けて渡す（面の上の点では、その升目の粒だけを調べる）
 
@@ -384,7 +384,7 @@ float houseShadow(vec3 p, vec3 n, vec3 L){
     vec2 j = k == 0 ? vec2(0.0) : vec2(k == 1 ? 1.0 : k == 2 ? -1.0 : 0.0, k == 3 ? 1.0 : k == 4 ? -1.0 : 0.0);
     if (houseHit(o, normalize(L + (u * j.x + v * j.y) * 0.09), t, nn) > 0) hits += 1.0;
   }
-  return hits / 5.0 * 0.6;
+  return hits / 5.0 * 0.72;
 }
 // 回り込む光（水の中で散った光と、雪の地面からの照り返し）：上を向いた面ほど明るい
 float ambientAt(vec3 n){ return 0.26 + 0.06 * n.z + 0.05 * (1.0 - abs(n.z)); }
