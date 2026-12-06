@@ -10,6 +10,7 @@ import { computeSky, signText, ASPECTS, type Sky } from "./sky";
 import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
 import { makeStarCube, eqAxesInDevice } from "./stars";
 import { makeCompassTextures } from "./compass";
+import { buildTeapot, TEA_TEX_W } from "./teapot";
 import { SnowGlobe, SNOW_BINS, SNOW_FBINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 
@@ -22,7 +23,7 @@ const A = ST.app;
 let dome: DomeProfile = ST.domes.find(d => d.id === A.domeId)!;
 const ball = (): BallCommon => ST.balls[A.ball];
 /** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム */
-const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8 })[A.ball];
+const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8, teapot: 9 })[A.ball];
 let saveTimer = 0;
 const saveAll = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveStore(ST), 200); };
 
@@ -33,7 +34,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
-    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap"]); }
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaMat", "uTeaCol", "uTeaLights"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -179,6 +180,7 @@ const RANGES: [string, Scope, number, string][] = [
 const SELECTS: [string, Scope, boolean][] = [
   ["n2", "dome", true], ["pat", "ball", true], ["wallPat", "ball", true], ["polyKind", "ball", true], ["polyColor", "ball", true],
   ["rdRes", "ball", true], ["rdVary", "ball", true], ["skyMode", "ball", false], ["touch", "ball", false], ["sensorRot", "app", false], ["snowN", "ball", true],
+  ["teaMat", "ball", true], ["teaColor", "ball", true], ["teaLights", "ball", true],
 ];
 const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   pattern: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
@@ -188,6 +190,7 @@ const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   mirror: [["none", "動かない"]],
   snow: [["wobble", "揺れて雪が舞う"], ["stir", "雪が舞う"], ["none", "動かない"]],
   compass: [["sky", "回って北に戻る"], ["none", "動かない"]],
+  teapot: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
 };
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
@@ -210,6 +213,12 @@ async function startCamera() {
     camStream = null;
     hint.textContent = "カメラを起動できませんでした：" + (e instanceof Error ? e.message : String(e));
   }
+}
+/** インカメラが要る種類（鏡面球、インカメラを映す金属・ガラスのティーポット）なら起動し、そうでなければ止める */
+function updateCamera() {
+  const tp = ST.balls.teapot;
+  if (A.ball === "mirror" || (A.ball === "teapot" && tp.teaCam && (tp.teaMat === 1 || tp.teaMat === 2))) void startCamera();
+  else stopCamera();
 }
 function stopCamera() {
   camStream?.getTracks().forEach(t => t.stop());
@@ -300,6 +309,24 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
 
 // ---------- スノードーム ----------
 let compTex: ReturnType<typeof makeCompassTextures> | null = null;
+let teaTex: { node: WebGLTexture; tri: WebGLTexture } | null = null;
+// ティーポットの色：白、赤、青、黄、緑、金、銀、銅
+const TEA_COLORS: [number, number, number][] = [
+  [0.92, 0.90, 0.86], [0.78, 0.13, 0.10], [0.16, 0.34, 0.72], [0.92, 0.74, 0.16],
+  [0.22, 0.56, 0.32], [1.0, 0.78, 0.36], [0.95, 0.95, 0.97], [0.96, 0.62, 0.46],
+];
+/** 浮動小数のデータテクスチャを作って中身を入れる（最近傍で読む） */
+function dataTexInit(gl: WebGL2RenderingContext, unit: number, w: number, h: number, data: Float32Array): WebGLTexture {
+  const t = gl.createTexture()!;
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, data);
+  gl.activeTexture(gl.TEXTURE0);
+  return t;
+}
 let snow: SnowGlobe | null = null;
 let snowUp: V3 = [0, 0, 1];               // 小球の座標での本当の上
 let snowPosTex: WebGLTexture | null = null, snowCellTex: WebGLTexture | null = null;
@@ -409,6 +436,7 @@ function sync() {
   $<HTMLSelectElement>("rdPresetA").value = String(presetIndex(r.rdFA, r.rdKA));
   $<HTMLSelectElement>("rdPresetB").value = String(presetIndex(r.rdFB, r.rdKB));
   toggle("bTilt", tiltOn, "傾きセンサー オン", "傾きセンサー オフ");
+  toggle("bTeaCam", ST.balls.teapot.teaCam, "インカメラを映す オン", "インカメラを映す オフ");
   toggle("bFlip", ST.balls.mirror.flipX, "左右反転 ON", "左右反転 OFF");
   toggle("bTouchDiag", touchDiag, "タッチ確認 ON", "タッチ確認 OFF");
   toggle("bWireReg", wires.registering, "登録を終える", "線を登録");
@@ -438,6 +466,7 @@ for (const [id, sc, num] of SELECTS) $<HTMLSelectElement>(id).addEventListener("
   const v = (e.target as HTMLSelectElement).value;
   target(sc)[id] = num ? parseFloat(v) : v;
   if (id === "rdRes") rd?.resize(ST.balls.rd.rdRes);
+  if (id === "teaMat") updateCamera();
   if (id === "sensorRot") tilt.rotation = A.sensorRot === "auto" ? "auto" : parseFloat(A.sensorRot);
   if (id === "skyMode") {
     if (ST.balls.sky.skyMode === "set" && !ST.balls.sky.skyTime) ST.balls.sky.skyTime = dateToJst(new Date());
@@ -460,7 +489,7 @@ $<HTMLSelectElement>("ballType").addEventListener("change", e => {
   rollA.x = rollA.y = rollAv.x = rollAv.y = rollBv.x = rollBv.y = 0; skyPsi = skyPsiV = 0; compV = 0;
   rollB = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
   if (A.ball === "sky") skyDirty = true;
-  if (A.ball === "mirror") void startCamera(); else stopCamera();
+  updateCamera();
   sync(); saveAll();
 });
 $("bStarLines").onclick = () => { ball().starLines = !ball().starLines; sync(); saveAll(); };
@@ -493,6 +522,7 @@ $<HTMLInputElement>("domeName").addEventListener("input", e => {
 $<HTMLInputElement>("camFov").addEventListener("input", e => {
   ST.balls.mirror.fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
 });
+$("bTeaCam").onclick = () => { ST.balls.teapot.teaCam = !ST.balls.teapot.teaCam; updateCamera(); sync(); saveAll(); };
 $("bFlip").onclick = () => { ST.balls.mirror.flipX = !ST.balls.mirror.flipX; sync(); saveAll(); };
 // 位置合わせ：パネルを隠しても続ける（隠している間は「位置合わせを終える」を出す）
 function setCal(on: boolean) { calMode = on; placeRing(); sync(); if (!on) saveAll(); }
@@ -725,7 +755,7 @@ function frame(now: number) {
     gl.uniform1i(u.uBallPat, ballPat());
     gl.uniform1i(u.uWallPat, ball().wallPat);
     gl.uniform1i(u.uWireN, wires.pads.length || 5);   // 登録した線の本数（未登録なら 5 本）
-    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : ballPat() === 7 ? 0.45 : 1.0);   // 天球とスノードームは透けるので影は薄く
+    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : ballPat() === 7 ? 0.45 : ballPat() === 9 ? (ST.balls.teapot.teaMat === 2 ? 0.25 : 0.5) : 1.0);   // 天球とスノードームは透けるので影は薄く
     if (ballPat() === 5 && sky) {
       const flat = (vs: number[][]) => new Float32Array(vs.flat());
       gl.uniform3fv(u.uBodyDir, flat(sky.bodies.map(b => b.dir)));
@@ -744,7 +774,7 @@ function frame(now: number) {
       gl.uniform3fv(u.uEcN, sky.ecN); gl.uniform3fv(u.uNcp, sky.ncp);
     }
     // 鏡面球：カメラ位置・画角・左右の向きは表面モードの設定を使う
-    const camOn = ballPat() === 4 && updateCamTexture(gl);
+    const camOn = (ballPat() === 4 || ballPat() === 9) && updateCamTexture(gl);
     gl.uniform1i(u.uCamOn, camOn ? 1 : 0);
     gl.uniform1i(u.uCam, 2);
     if (camOn) {
@@ -784,6 +814,19 @@ function frame(now: number) {
       gl.uniform3f(u.uSnowE1, ...snow.e1); gl.uniform3f(u.uSnowE2, ...snow.e2); gl.uniform3f(u.uSnowEV, ...snow.ev);
       gl.uniform1f(u.uTime, (now / 1000) % 1000);
     }
+    if (ballPat() === 9) {
+      if (!teaTex) {
+        const t = buildTeapot();
+        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris) };
+      }
+      gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, teaTex.node);
+      gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, teaTex.tri);
+      gl.activeTexture(gl.TEXTURE0);
+      const tp = ST.balls.teapot;
+      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12);
+      gl.uniform1i(u.uTeaMat, tp.teaMat); gl.uniform1i(u.uTeaLights, tp.teaLights);
+      gl.uniform3f(u.uTeaCol, ...TEA_COLORS[tp.teaColor] ?? TEA_COLORS[0]);
+    }
     if (ballPat() === 8) {
       if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);
@@ -811,5 +854,5 @@ function frame(now: number) {
 
 resize(); sync(); wireStatus(); drawPads(); resumeTilt();
 saveAll();   // 以前の保存値から引き継いだ分もすぐ新しい形で保存する
-if (ballPat() === 4) void startCamera();
+updateCamera();
 requestAnimationFrame(frame);
