@@ -370,14 +370,26 @@ float settledAt(vec3 p, float aa, out float sd){
 vec3 snowCol(float sd, float lam, float spc, float lit){
   float tw = pow(0.5 + 0.5 * sin(uTime * (2.0 + 3.0 * sd) + sd * 80.0), 12.0);
   vec3 c = sd > 0.88 ? vec3(1.0, 0.86, 0.55) : vec3(0.93, 0.95, 1.0);
-  return c * (0.18 + 0.9 * lam) + vec3(spc) + c * tw * 1.8 * (0.35 + 0.65 * lit);
+  return c * (0.3 + 0.75 * lam) + vec3(spc) + c * tw * 1.8 * (0.35 + 0.65 * lit);
 }
-// 点 p（法線 n）が家と煙突の影に入っているか（1 で影）。光の向き L へ伸ばした線が家に当たるかで決める
+// 点 p（法線 n）に家と煙突が落とす影の濃さ（0〜1）。光の向きを少しずつずらした 5 本の線で調べて縁をぼかし、
+// 水の中で散った光が回り込むので、影の中も真っ暗にはしない
 float houseShadow(vec3 p, vec3 n, vec3 L){
-  if (dot(n, L) <= 0.0) return 0.0;      // 光に背を向けた面は、影ではなく陰（lam が 0）
-  float t; vec3 nn;
-  return houseHit(p + n * 0.003, L, t, nn) > 0 ? 1.0 : 0.0;
+  if (dot(n, L) <= 0.0) return 0.0;      // 光に背を向けた面は、影ではなく陰
+  vec3 u = normalize(cross(L, abs(L.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 v = cross(L, u);
+  float hits = 0.0, t; vec3 nn;
+  vec3 o = p + n * 0.003;
+  for (int k = 0; k < 5; k++) {
+    vec2 j = k == 0 ? vec2(0.0) : vec2(k == 1 ? 1.0 : k == 2 ? -1.0 : 0.0, k == 3 ? 1.0 : k == 4 ? -1.0 : 0.0);
+    if (houseHit(o, normalize(L + (u * j.x + v * j.y) * 0.09), t, nn) > 0) hits += 1.0;
+  }
+  return hits / 5.0 * 0.6;
 }
+// 回り込む光（水の中で散った光と、雪の地面からの照り返し）：上を向いた面ほど明るい
+float ambientAt(vec3 n){ return 0.26 + 0.06 * n.z + 0.05 * (1.0 - abs(n.z)); }
+// 光の巻き込み：光に対して横を向いた面も、なだらかに少し照らす
+float wrapLam(vec3 n, vec3 L){ return max((dot(n, L) + 0.25) / 1.25, 0.0); }
 // 家の壁の模様：窓（暖かい色で光る）と扉。p は壁の上の点、n は壁の法線
 vec3 wallCol(vec3 p, vec3 n, out float glow){
   glow = 0.0;
@@ -431,12 +443,12 @@ vec3 snowRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
       vec3 p = q + d * th;
       // 光の当たり具合：向き（陰）と、ほかの部分が落とす影（軒が壁に、煙突が屋根に）
       float lit = 1.0 - houseShadow(p, nh, Ll);
-      float lam = max(dot(nh, Ll), 0.0) * lit;
+      float lam = wrapLam(nh, Ll) * lit;
       vec3 c; float glow = 0.0;
       if (id == 1) c = wallCol(p, nh, glow);
       else if (id == 2) c = abs(nh.x) > 0.5 ? vec3(0.52, 0.18, 0.13) : vec3(0.22, 0.20, 0.23);
       else c = vec3(0.55, 0.30, 0.22);
-      vec3 sh = c * (0.12 + 0.95 * lam);
+      vec3 sh = c * (ambientAt(nh) + 0.8 * lam);
       if (nh.z > 0.3) {
         float sd; float cv = settledAt(p, pix * 0.7, sd);
         float spc = pow(max(dot(nh, normalize(Ll + Vl)), 0.0), 40.0) * 0.35 * lit;
@@ -454,7 +466,7 @@ vec3 snowRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
       // 家の灯りが地面を照らす
       float near = exp(-pow(max(length(max(abs(p.xy) - vec2(${f(S.bx)}, ${f(S.by)}), 0.0)), 0.0) / 0.12, 2.0));
       float hl = max(dot(nG, normalize(Ll + Vl)), 0.0);
-      vec3 g = vec3(0.20, 0.26, 0.21) * (0.14 + 0.95 * lam) + vec3(0.05, 0.06, 0.05) * pow(hl, 12.0) * lit;
+      vec3 g = vec3(0.20, 0.26, 0.21) * (ambientAt(nG) + 0.8 * lam) + vec3(0.05, 0.06, 0.05) * pow(hl, 12.0) * lit;
       float sd; float cv = settledAt(p, pix * 0.7, sd);
       g = mix(g, snowCol(sd, lam, pow(hl, 40.0) * 0.35 * lit, lit), cv);
       inner = g + vec3(1.0, 0.7, 0.35) * near * 0.12;
