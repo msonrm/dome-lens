@@ -34,7 +34,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uCam", "uCamOn", "uCamPos", "uCamF", "uCamSize", "uCamFlip", "uFaceZ", "uSpread", "uCamSat",
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
-    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaMat", "uTeaCol", "uTeaLights"]); }
+    "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -220,6 +220,8 @@ function updateCamera() {
   if (A.ball === "mirror" || (A.ball === "teapot" && tp.teaCam && (tp.teaMat === 1 || tp.teaMat === 2))) void startCamera();
   else stopCamera();
 }
+/** 今の種類のインカメラの設定（ティーポットは鏡面球とは別に持つ） */
+const camCfg = () => (A.ball === "teapot" ? ST.balls.teapot : ST.balls.mirror);
 function stopCamera() {
   camStream?.getTracks().forEach(t => t.stop());
   camStream = null; camVideo.srcObject = null;
@@ -309,7 +311,7 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
 
 // ---------- スノードーム ----------
 let compTex: ReturnType<typeof makeCompassTextures> | null = null;
-let teaTex: { node: WebGLTexture; tri: WebGLTexture } | null = null;
+let teaTex: { node: WebGLTexture; tri: WebGLTexture; nNode: number } | null = null;
 // ティーポットの色：白、赤、青、黄、緑、金、銀、銅
 const TEA_COLORS: [number, number, number][] = [
   [0.92, 0.90, 0.86], [0.78, 0.13, 0.10], [0.16, 0.34, 0.72], [0.92, 0.74, 0.16],
@@ -437,7 +439,7 @@ function sync() {
   $<HTMLSelectElement>("rdPresetB").value = String(presetIndex(r.rdFB, r.rdKB));
   toggle("bTilt", tiltOn, "傾きセンサー オン", "傾きセンサー オフ");
   toggle("bTeaCam", ST.balls.teapot.teaCam, "インカメラを映す オン", "インカメラを映す オフ");
-  toggle("bFlip", ST.balls.mirror.flipX, "左右反転 ON", "左右反転 OFF");
+  toggle("bFlip", camCfg().flipX, "左右反転 ON", "左右反転 OFF");
   toggle("bTouchDiag", touchDiag, "タッチ確認 ON", "タッチ確認 OFF");
   toggle("bWireReg", wires.registering, "登録を終える", "線を登録");
   toggle("bWireInv", dome.wireInvert, "向きを反転 ON", "向きを反転 OFF");
@@ -445,8 +447,8 @@ function sync() {
   show($("starRow"), ball().wallPat === 6);
   show($("starHint"), ball().wallPat === 6);
   toggle("bCal", calMode, "位置合わせ中（押して終える）", "位置合わせ");
-  $<HTMLInputElement>("camFov").value = String(ratioToFov(ST.balls.mirror.fxRatio));
-  $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(ST.balls.mirror.fxRatio) + "°";
+  $<HTMLInputElement>("camFov").value = String(ratioToFov(camCfg().fxRatio));
+  $("camFov").parentElement!.querySelector("output")!.textContent = ratioToFov(camCfg().fxRatio) + "°";
   // タブ、選んでいる小球の種類に関係のある項目、パネルの位置
   document.querySelectorAll<HTMLElement>(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === A.tab));
   document.querySelectorAll<HTMLElement>("section[data-tab]").forEach(s => show(s, s.dataset.tab === A.tab));
@@ -520,10 +522,10 @@ $<HTMLInputElement>("domeName").addEventListener("input", e => {
   dome.name = (e.target as HTMLInputElement).value || "（名前なし）"; sync(); saveAll();
 });
 $<HTMLInputElement>("camFov").addEventListener("input", e => {
-  ST.balls.mirror.fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
+  camCfg().fxRatio = fovToRatio(parseFloat((e.target as HTMLInputElement).value)); sync(); saveAll();
 });
 $("bTeaCam").onclick = () => { ST.balls.teapot.teaCam = !ST.balls.teapot.teaCam; updateCamera(); sync(); saveAll(); };
-$("bFlip").onclick = () => { ST.balls.mirror.flipX = !ST.balls.mirror.flipX; sync(); saveAll(); };
+$("bFlip").onclick = () => { camCfg().flipX = !camCfg().flipX; sync(); saveAll(); };
 // 位置合わせ：パネルを隠しても続ける（隠している間は「位置合わせを終える」を出す）
 function setCal(on: boolean) { calMode = on; placeRing(); sync(); if (!on) saveAll(); }
 $("bCal").onclick = () => setCal(!calMode);
@@ -779,13 +781,14 @@ function frame(now: number) {
     gl.uniform1i(u.uCam, 2);
     if (camOn) {
       const w = camVideo.videoWidth, h = camVideo.videoHeight;
-      gl.uniform3f(u.uCamPos, ST.balls.mirror.camX, ST.balls.mirror.camY, dome.glass);
-      gl.uniform1f(u.uCamF, ST.balls.mirror.fxRatio * Math.max(w, h));
+      const cc = camCfg();
+      gl.uniform3f(u.uCamPos, cc.camX, cc.camY, dome.glass);
+      gl.uniform1f(u.uCamF, cc.fxRatio * Math.max(w, h));
       gl.uniform2f(u.uCamSize, w, h);
-      gl.uniform1f(u.uCamFlip, ST.balls.mirror.flipX ? 1 : -1);
+      gl.uniform1f(u.uCamFlip, cc.flipX ? 1 : -1);
       gl.uniform1f(u.uFaceZ, E.z);
       gl.uniform1f(u.uSpread, ST.balls.mirror.spread);
-      gl.uniform1f(u.uCamSat, ST.balls.mirror.camSat);
+      gl.uniform1f(u.uCamSat, ballPat() === 4 ? ST.balls.mirror.camSat : 1);
     }
     // 星空の内壁：初めて使うときに星のキューブマップを作る
     gl.uniform1i(u.uStars, 4);
@@ -817,13 +820,13 @@ function frame(now: number) {
     if (ballPat() === 9) {
       if (!teaTex) {
         const t = buildTeapot();
-        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris) };
+        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris), nNode: t.nNode };
       }
       gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, teaTex.node);
       gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, teaTex.tri);
       gl.activeTexture(gl.TEXTURE0);
       const tp = ST.balls.teapot;
-      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12);
+      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12); gl.uniform1i(u.uTeaNodeN, teaTex.nNode);
       gl.uniform1i(u.uTeaMat, tp.teaMat); gl.uniform1i(u.uTeaLights, tp.teaLights);
       gl.uniform3f(u.uTeaCol, ...TEA_COLORS[tp.teaColor] ?? TEA_COLORS[0]);
     }

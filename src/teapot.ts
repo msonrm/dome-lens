@@ -13,7 +13,7 @@ type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const crs = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-export interface TeapotTex { nodes: Float32Array; nodeRows: number; tris: Float32Array; triRows: number; nTri: number }
+export interface TeapotTex { nodes: Float32Array; nodeRows: number; nNode: number; tris: Float32Array; triRows: number; nTri: number }
 
 export function buildTeapot(): TeapotTex {
   const P0 = teapotData.positions as V3[], C = teapotData.cells as V3[];
@@ -87,16 +87,17 @@ export function buildTeapot(): TeapotTex {
       for (const v of t) for (let k = 0; k < 3; k++) { bmn[k] = Math.min(bmn[k], Pn[v][k]); bmx[k] = Math.max(bmx[k], Pn[v][k]); }
       for (let k = 0; k < 3; k++) { cmn[k] = Math.min(cmn[k], cen[order[i]][k]); cmx[k] = Math.max(cmx[k], cen[order[i]][k]); }
     }
-    const e = 1e-4;
+    const e = 1e-3;
     nodes.splice(me * 8, 8, bmn[0] - e, bmn[1] - e, bmn[2] - e, 0, bmx[0] + e, bmx[1] + e, bmx[2] + e, 0);
     if (hi - lo <= 4) { nodes[me * 8 + 3] = lo; nodes[me * 8 + 7] = hi - lo; return me; }
     const ax = [0, 1, 2].reduce((b, k) => (cmx[k] - cmn[k] > cmx[b] - cmn[b] ? k : b), 0);
     const part = order.slice(lo, hi).sort((a, b) => cen[a][ax] - cen[b][ax]);
     for (let i = lo; i < hi; i++) order[i] = part[i - lo];
     const mid = (lo + hi) >> 1;
-    build(lo, mid);                 // 左の子はすぐ次の番号
-    const right = build(mid, hi);
-    nodes[me * 8 + 3] = right; nodes[me * 8 + 7] = 0;
+    build(lo, mid);                 // 左の子はすぐ次の番号、右の子はその部分木の後
+    build(mid, hi);
+    // 箱に当たらなかったときに次に調べる番号（この部分木の後）。葉では常に次の番号
+    nodes[me * 8 + 3] = nodes.length / 8; nodes[me * 8 + 7] = 0;
     return me;
   };
   build(0, nT);
@@ -112,34 +113,36 @@ export function buildTeapot(): TeapotTex {
       tb.set([...Nn[t[k]], 0], o + 12 + k * 4);
     }
   });
-  return { nodes: nb, nodeRows, tris: tb, triRows, nTri: nT };
+  return { nodes: nb, nodeRows, nNode: nN, tris: tb, triRows, nTri: nT };
 }
 
 // ---------- シェーダ（sphereScene.ts に埋め込む） ----------
 export const TEAPOT_GLSL = `
 uniform highp sampler2D uTeaNode, uTeaTri;
+uniform int uTeaNodeN;       // BVH の節の数
 uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線
 uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い）
 uniform int uTeaLights;     // 0 1 灯（部屋の光）、1 3 灯（見る人に固定：正面・補助・輪郭）
 vec4 teaTex(sampler2D s, int i){ return texelFetch(s, ivec2(i % ${TEA_TEX_W}, i / ${TEA_TEX_W}), 0); }
-// 光線 q + t d（ティーポットの座標）と三角形の交差。一番近いもの（t が tMin より先、tMax より手前）
+// 光線 q + t d（ティーポットの座標）と三角形の交差。一番近いもの（t が tMin より先、tMax より手前）。
+// スマホの GPU でも確実に動くよう、配列のスタックを使わず、節を前から順にたどる（箱に当たらなければ部分木を飛ばす）
 bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, out vec2 bcH){
-  vec3 id = 1.0 / d;
-  int stack[24]; int sp = 0; stack[sp++] = 0;
+  // 0 で割らないよう、向きの成分はごく小さな値で下支えする
+  vec3 sg = vec3(greaterThanEqual(d, vec3(0.0))) * 2.0 - 1.0;
+  vec3 id = sg / max(abs(d), vec3(1e-7));
   tH = tMax; triH = -1; bcH = vec2(0.0);
-  for (int it = 0; it < 512; it++) {
-    if (sp == 0) break;
-    int ni = stack[--sp];
+  int ni = 0;
+  for (int it = 0; it < 8192; it++) {
+    if (ni >= uTeaNodeN) break;
     vec4 a = teaTex(uTeaNode, ni * 2), b = teaTex(uTeaNode, ni * 2 + 1);
     vec3 t0 = (a.xyz - q) * id, t1 = (b.xyz - q) * id;
     vec3 tn = min(t0, t1), tf = max(t0, t1);
     float n0 = max(max(tn.x, tn.y), max(tn.z, tMin)), f0 = min(min(tf.x, tf.y), min(tf.z, tH));
-    if (n0 > f0) continue;
-    int cnt = int(b.w + 0.5), first = int(a.w + 0.5);
-    if (cnt == 0) {
-      if (sp < 23) { stack[sp++] = first; stack[sp++] = ni + 1; }
-      continue;
-    }
+    int cnt = int(b.w + 0.5), aw = int(a.w + 0.5);
+    if (n0 > f0 + 1e-5) { ni = cnt == 0 ? aw : ni + 1; continue; }   // 外れ：部分木を飛ばす
+    if (cnt == 0) { ni++; continue; }                                 // 当たり：左の子へ
+    int first = aw;
+    ni++;
     for (int k = 0; k < 4; k++) {
       if (k >= cnt) break;
       int tri = first + k;
@@ -150,10 +153,10 @@ bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, 
       float inv = 1.0 / det;
       vec3 s = q - v0;
       float u = dot(s, p) * inv;
-      if (u < 0.0 || u > 1.0) continue;
+      if (u < -1e-6 || u > 1.000001) continue;
       vec3 qq = cross(s, e1);
       float v = dot(d, qq) * inv;
-      if (v < 0.0 || u + v > 1.0) continue;
+      if (v < -1e-6 || u + v > 1.000001) continue;
       float t = dot(e2, qq) * inv;
       if (t > tMin && t < tH) { tH = t; triH = tri; bcH = vec2(u, v); }
     }
@@ -187,18 +190,20 @@ void teaLight(int k, vec3 L, out vec3 dir, out vec3 lc){
   else if (k == 1) { dir = normalize(vec3(0.8, -0.3, 0.5)); lc = vec3(0.30, 0.34, 0.42); }      // 補助（右下、弱く青み）
   else { dir = normalize(vec3(0.25, 0.8, -0.55)); lc = vec3(0.95); }                           // 輪郭（奥から）
 }
-// 点 p から見せる辺までの距離（ティーポットの座標）
+// 点 p から見せる辺までの距離（ティーポットの座標）。配列を使わずに書く（スマホの GPU 向け）
+float segDistT(vec3 p, vec3 a, vec3 b){
+  vec3 ab = b - a;
+  float h = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+  return length(p - a - ab * h);
+}
 float teaWireDist(int tri, vec3 p){
-  int m = int(teaTex(uTeaTri, tri * 6).w + 0.5);
-  vec3 v[3];
-  v[0] = teaTex(uTeaTri, tri * 6).xyz; v[1] = teaTex(uTeaTri, tri * 6 + 1).xyz; v[2] = teaTex(uTeaTri, tri * 6 + 2).xyz;
+  vec4 t0 = teaTex(uTeaTri, tri * 6);
+  vec3 v0 = t0.xyz, v1 = teaTex(uTeaTri, tri * 6 + 1).xyz, v2 = teaTex(uTeaTri, tri * 6 + 2).xyz;
+  int m = int(t0.w + 0.5);
   float best = 1e9;
-  for (int k = 0; k < 3; k++) {
-    if ((m & (1 << k)) == 0) continue;
-    vec3 a = v[(k + 1) % 3], b = v[(k + 2) % 3], ab = b - a;
-    float h = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
-    best = min(best, length(p - a - ab * h));
-  }
+  if ((m & 1) != 0) best = min(best, segDistT(p, v1, v2));
+  if ((m & 2) != 0) best = min(best, segDistT(p, v2, v0));
+  if ((m & 4) != 0) best = min(best, segDistT(p, v0, v1));
   return best;
 }
 // 映り込む景色：内壁に当たればその模様、上（ガラスの外）へ抜けるなら、インカメラの映像か、

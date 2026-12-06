@@ -50,12 +50,13 @@ export interface RdBall extends BallCommon {
   rdFA: number; rdKA: number; rdFB: number; rdKB: number;
   rdVary: number; rdAxisTilt: number; rdBlend: number;
 }
-export interface MirrorBall extends BallCommon {
-  spread: number; camSat: number;
+/** インカメラの設定（鏡面球とティーポットで別々に持つ） */
+export interface CamSettings {
   camX: number; camY: number;   // ドームの中心から見たインカメラの位置（mm、x 右・y 上）
   fxRatio: number;              // インカメラの焦点距離 ÷ 映像の長辺
   flipX: boolean;               // インカメラの映像の左右の向き
 }
+export interface MirrorBall extends BallCommon, CamSettings { spread: number; camSat: number }
 export interface SkyBall extends BallCommon { skyMode: "now" | "set"; skyTime: string; belowDark: number }
 export interface PolyBall extends BallCommon { polyKind: number; polyColor: number; polyAlpha: number }
 /** スノードーム：雪の粒の数、落ちる速さ（小球の半径/秒）、ひとりでに撹拌する間隔（秒、0 でしない） */
@@ -63,7 +64,7 @@ export interface SnowBall extends BallCommon { snowN: number; snowFall: number; 
 /** 球形コンパス：揺れの減衰（減衰比。小さいほど行き過ぎて長く揺れる） */
 export interface CompassBall extends BallCommon { compDamp: number }
 /** ティーポット：素材（0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線）、色、照明（0 1 灯、1 3 灯）、インカメラを映す */
-export interface TeapotBall extends BallCommon { teaMat: number; teaColor: number; teaLights: number; teaCam: boolean }
+export interface TeapotBall extends BallCommon, CamSettings { teaMat: number; teaColor: number; teaLights: number; teaCam: boolean }
 export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
@@ -91,7 +92,7 @@ function defaults(): Store {
       poly: { ...common(), polyKind: 15, polyColor: 0, polyAlpha: 1 },
       snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 600, snowFall: 0.08, snowEvery: 40 },
       compass: { ...common({ ratio: 0.75, spd: 0, touch: "sky", wallPat: 0 }), compDamp: 0.25 },
-      teapot: { ...common({ ratio: 0.85, lat: 50, spd: 8, wallPat: 1 }), teaMat: 0, teaColor: 0, teaLights: 1, teaCam: false },
+      teapot: { ...common({ ratio: 0.85, lat: 50, spd: 8, wallPat: 1 }), teaMat: 0, teaColor: 0, teaLights: 1, teaCam: false, camX: 0, camY: 50, fxRatio: 0.57, flipX: false },
     },
   };
 }
