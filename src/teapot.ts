@@ -120,8 +120,6 @@ export function buildTeapot(): TeapotTex {
 export const TEAPOT_GLSL = `
 uniform highp sampler2D uTeaNode, uTeaTri;
 uniform int uTeaNodeN;       // BVH の節の数
-uniform int uTeaTriN;        // 三角形の数
-uniform bool uTeaBrute;      // 確認用：BVH を使わず全部の三角形を調べる
 uniform int uTeaMat;        // 0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線
 uniform vec3 uTeaCol;       // 色（金属では映り込みの色合い）
 uniform int uTeaLights;     // 0 1 灯（部屋の光）、1 3 灯（見る人に固定：正面・補助・輪郭）
@@ -151,13 +149,6 @@ bool teaHit(vec3 q, vec3 d, float tMin, float tMax, out float tH, out int triH, 
   vec3 sg = vec3(greaterThanEqual(d, vec3(0.0))) * 2.0 - 1.0;
   vec3 id = sg / max(abs(d), vec3(1e-7));
   tH = tMax; triH = -1; bcH = vec2(0.0);
-  if (uTeaBrute) {
-    for (int k = 0; k < 8192; k++) {
-      if (k >= uTeaTriN) break;
-      teaTri(q, d, tMin, k, tH, triH, bcH);
-    }
-    return triH >= 0;
-  }
   // 三角形を調べる所は 1 か所だけにする（葉の三角形を並べて呼ぶと、一部のスマホの GPU で一部が抜ける）
   // 1 回のくり返しで「葉に残った三角形を 1 枚調べる」か「箱を 1 つ調べる」のどちらかをする
   int ni = 0, tc = 0, te = 0;
