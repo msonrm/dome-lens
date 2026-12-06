@@ -12,7 +12,8 @@
     "vite": "^8.3.8"
   },
   "dependencies": {
-    "astronomy-engine": "^2.1.19"
+    "astronomy-engine": "^2.1.19",
+    "teapot": "^1.0.0"
   },
   "private": true,
   "type": "module"

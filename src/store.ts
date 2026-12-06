@@ -31,7 +31,7 @@ export interface DomeProfile extends OpticsParams {
   wireGain: number;       // 回す強さ
 }
 
-export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass";
+export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass" | "teapot";
 /** 触れたときの動き：揺れて戻る／回ったまま／回って方位に戻る（天球・球形コンパス）／雪が舞う（スノードーム）／なし */
 export type TouchMode = "wobble" | "spin" | "sky" | "stir" | "none";
 
@@ -62,7 +62,9 @@ export interface PolyBall extends BallCommon { polyKind: number; polyColor: numb
 export interface SnowBall extends BallCommon { snowN: number; snowFall: number; snowEvery: number }
 /** 球形コンパス：揺れの減衰（減衰比。小さいほど行き過ぎて長く揺れる） */
 export interface CompassBall extends BallCommon { compDamp: number }
-export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall }
+/** ティーポット：素材（0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム、4 トゥーン、5 法線）、色、照明（0 1 灯、1 3 灯）、インカメラを映す */
+export interface TeapotBall extends BallCommon { teaMat: number; teaColor: number; teaLights: number; teaCam: boolean }
+export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
 
@@ -89,6 +91,7 @@ function defaults(): Store {
       poly: { ...common(), polyKind: 15, polyColor: 0, polyAlpha: 1 },
       snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 600, snowFall: 0.08, snowEvery: 40 },
       compass: { ...common({ ratio: 0.75, spd: 0, touch: "sky", wallPat: 0 }), compDamp: 0.25 },
+      teapot: { ...common({ ratio: 0.85, lat: 50, spd: 8, wallPat: 1 }), teaMat: 0, teaColor: 0, teaLights: 1, teaCam: false },
     },
   };
 }
