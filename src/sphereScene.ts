@@ -16,6 +16,7 @@ import { TEAPOT_GLSL, TEAPOT_RENDER_GLSL } from "./teapot";
 export const SPHERE_FS = `#version 300 es
 precision highp float;
 precision highp int;
+precision highp sampler2D;
 ${CUBE_GLSL}
 uniform sampler2D uField; uniform float uFieldN;   // 反応拡散の場（キューブスフィア）
 in vec3 vDir; in vec3 vS; in vec3 vT;
