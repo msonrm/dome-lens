@@ -11,7 +11,7 @@
 import { CUBE_GLSL } from "./rd";
 import { SNOW_GLSL } from "./snow";
 import { COMPASS_GLSL } from "./compass";
-import { TEAPOT_GLSL, TEAPOT_RENDER_GLSL } from "./teapot";
+import { TEAPOT_GLSL, TEAPOT_RENDER_GLSL, TEAPOT_SHADOW_GLSL } from "./teapot";
 import { MAX_EDGES, MAX_OUTLINE } from "./polyhedra";
 
 export const SPHERE_FS = `#version 300 es
@@ -275,6 +275,7 @@ float polyShadow(vec3 W, vec3 L){
   return (1.0 - smoothstep(-soft, soft, gap)) * mix(0.2, 1.0, uPolyAlpha);
 }
 
+${TEAPOT_SHADOW_GLSL}
 // 内壁の色（点 W、光 L）。視線が直接当たるときと、鏡面球に映るときの両方で使う
 // 金属線1組（経度 lon が一定の線を N 本）を内壁の色 col に重ねる。
 // side は経度が増える向きの接線。線の断面を円柱とみなして照りと暗い縁を付け、光と反対側に細い影を落とす
@@ -347,6 +348,7 @@ vec3 wallShade(vec3 W, vec3 L){
   float t = dot(C - W, L);
   float sh = 0.0;
   if (uBallPat == 6) sh = polyShadow(W, L) * uShadowK;
+  else if (uBallPat == 9) sh = teaShadow(W, L) * uShadowK;
   else if (t > 0.0) {
     float d = length(W + L * t - C);
     float soft = 0.25 + 0.07 * t;
