@@ -33,7 +33,7 @@ export interface DomeProfile extends OpticsParams {
   wireGain: number;       // 回す強さ
 }
 
-export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass" | "teapot";
+export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass" | "teapot" | "cube";
 /** 触れたときの動き：揺れて戻る／回ったまま／回って方位に戻る（天球・球形コンパス）／雪が舞う（スノードーム）／なし */
 export type TouchMode = "wobble" | "spin" | "sky" | "stir" | "none";
 
@@ -67,7 +67,12 @@ export interface SnowBall extends BallCommon { snowN: number; snowFall: number; 
 export interface CompassBall extends BallCommon { compDamp: number }
 /** ティーポット：素材（0 陶器・プラスチック、1 金属、2 ガラス、3 ワイヤーフレーム（透ける）、4 トゥーン、5 法線、6 ワイヤーフレーム（隠線消去））、色、照明（0 1 灯、1 3 灯）、インカメラを映す */
 export interface TeapotBall extends BallCommon, CamSettings { teaMat: number; teaColor: number; teaLights: number; teaCam: boolean }
-export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall }
+/**
+ * 立方体（看板）：回転軸の傾き（度、正で軸の上側が手前へ）、光の公転の速さ（度/秒）、
+ * 光の軌道の半径（外殻の半径に対する比）、光の強さ。大きさ（ratio）は外接球の半径の比、自転は spd
+ */
+export interface CubeBall extends BallCommon { cubeTilt: number; plSpd: number; plRad: number; plPow: number }
+export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall; cube: CubeBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
 
@@ -96,6 +101,7 @@ function defaults(): Store {
       snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 600, snowFall: 0.08, snowEvery: 40 },
       compass: { ...common({ ratio: 0.75, spd: 0, touch: "sky", wallPat: 0 }), compDamp: 0.25 },
       teapot: { ...common({ ratio: 0.85, lat: 50, spd: 8, wallPat: 1 }), teaMat: 0, teaColor: 0, teaLights: 1, teaCam: false, camX: 0, camY: 50, fxRatio: 0.57, flipX: false },
+      cube: { ...common({ ratio: 0.7, spd: 12, wallPat: 0 }), cubeTilt: 0, plSpd: 36, plRad: 0.9, plPow: 1 },
     },
   };
 }

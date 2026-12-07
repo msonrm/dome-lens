@@ -85,6 +85,7 @@
         <option value="snow">スノードーム</option>
         <option value="compass">球形コンパス</option>
         <option value="teapot">ティーポット</option>
+        <option value="cube">立方体（看板）</option>
       </select>
     </div>
 
@@ -151,6 +152,17 @@
       <div class="hint">コンピューターグラフィックスの定番、ユタ・ティーポット（Martin Newell、1975 年）です。金属とガラスには内壁が映り込み、「インカメラを映す」をオンにすると上側にインカメラの映像も映ります（カメラの位置や画角は下の「インカメラ」で、鏡面球とは別に調整します）。3 灯の照明は見る人に対して固定で、スマホを傾けても当たり方が変わりません。1 灯は部屋の光（「全体」タブの光）です。法線は面の向きを色で表します（右が赤、上が緑、手前が青）。</div>
     </div>
 
+    <div data-ball="cube">
+      <div class="lbl">面の画像（押して選ぶ・× で元に戻す）</div>
+      <div class="faces" id="cubeFaceBtns"></div>
+      <input id="cubeFile" type="file" accept="image/*" hidden>
+      <label class="s">回転軸の傾き<input id="cubeTilt" type="range" min="-60" max="60" step="1"><output></output></label>
+      <label class="s">光の公転の速さ<input id="plSpd" type="range" min="-120" max="120" step="1"><output></output></label>
+      <label class="s">光の軌道の半径<input id="plRad" type="range" min="0.5" max="0.97" step="0.01"><output></output></label>
+      <label class="s">光の強さ<input id="plPow" type="range" min="0.3" max="2" step="0.05"><output></output></label>
+      <div class="hint">6 面に画像を貼った立方体が回り、2 つの点光源がまわりを回ります。画像は中央で正方形に切り抜かれ、この端末に保存されます（透明な所は白い地）。正面は画面から出る向き、回転軸は画面の上方向で、傾きセンサーを使っていても端末に固定です。スマホをスタンドに斜めに立てかけるときは、回転軸の傾きを立てかけた角度にすると立方体がまっすぐ立ちます（正で軸の上側が手前へ）。光の軌道は正面と真後ろを通る 2 本の円で、正面から見て「/」と「\」に 45° 傾いています。2 つの光は反対側を回るので、片方が手前にいるとき、もう片方は奥にいます。光の軌道は、立方体に当たらないよう必要なら外へ広げます。部屋の光（「全体」タブ）は使いません。</div>
+    </div>
+
     <div data-ball="compass">
       <label class="s">揺れの止まりやすさ<input id="compDamp" type="range" min="0.05" max="1" step="0.05"><output></output></label>
       <div class="hint">液体に浮かぶ黒い球に方位の目盛りがあり、傾きセンサー使用中は本当の北を指します（上の面のコンパスローズは上から、赤道の目盛りは横から読めます）。スマホを回すと球は液体に少し引きずられ、行き過ぎて揺れながら北に戻ります。揺れの止まりやすさが小さいほど長く揺れます。センサーを使わないときは、北が画面の上です。</div>
@@ -158,10 +170,10 @@
 
     <label class="s">物体の大きさ<input id="ratio" type="range" min="0.2" max="0.92" step="0.01"><output></output></label>
     <label class="s" data-ball="pattern poly teapot">上に来る緯度<input id="lat" type="range" min="-90" max="90" step="1"><output></output></label>
-    <label class="s" data-ball="pattern rd poly snow teapot">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
+    <label class="s" data-ball="pattern rd poly snow teapot cube">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
     <label class="s" data-ball="pattern rd poly snow teapot">物体の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
     <div class="hint" data-ball="pattern rd poly snow teapot">物体の追従＝傾きセンサー使用中にスマホを水平に回したとき、物体が追いつくまでの時間。</div>
-    <label class="s" data-ball="pattern rd poly sky snow compass teapot">触れたとき<select id="touch"></select><span></span></label>
+    <label class="s" data-ball="pattern rd poly sky snow compass teapot cube">触れたとき<select id="touch"></select><span></span></label>
     <label class="s">内壁<select id="wallPat">
       <option value="0">無地</option>
       <option value="1">方眼</option>

@@ -36,3 +36,8 @@ input[type="datetime-local"] { background: #2a2a32; color: #eee; border: 1px sol
 .pmark { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; border: 2px solid #fd4; color: #fd4; font: 11px/18px system-ui; text-align: center; box-sizing: border-box; }
 .pmark.hit { background: rgba(255, 220, 60, .55); color: #000; }
 [hidden] { display: none !important; }
+.faces { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 8px; }
+.faces .face { display: flex; gap: 4px; }
+.faces .face button:first-child { flex: 1; }
+.faces .face button.set { background: #3d5a8a; border-color: #6b8fd0; }
+button:disabled { opacity: .4; }
