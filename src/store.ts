@@ -69,9 +69,9 @@ export interface CompassBall extends BallCommon { compDamp: number }
 export interface TeapotBall extends BallCommon, CamSettings { teaMat: number; teaColor: number; teaLights: number; teaCam: boolean }
 /**
  * 立方体（看板）：回転軸の傾き（度、正で軸の上側が手前へ）、光の公転の速さ（度/秒）、
- * 光の軌道の半径（外殻の半径に対する比）、光の強さ。大きさ（ratio）は外接球の半径の比、自転は spd
+ * 光の軌道の半径（外殻の半径に対する比）、光の強さ、光の尾の長さ（秒。光がその時間に進む分だけ尾を引く。0 で尾なし）。大きさ（ratio）は外接球の半径の比、自転は spd
  */
-export interface CubeBall extends BallCommon { cubeTilt: number; plSpd: number; plRad: number; plPow: number }
+export interface CubeBall extends BallCommon { cubeTilt: number; plSpd: number; plRad: number; plPow: number; trailSec: number }
 export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall; cube: CubeBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
@@ -101,7 +101,7 @@ function defaults(): Store {
       snow: { ...common({ ratio: 0.8, spd: 3, wallPat: 6 }), snowN: 600, snowFall: 0.08, snowEvery: 40 },
       compass: { ...common({ ratio: 0.75, spd: 0, touch: "sky", wallPat: 0 }), compDamp: 0.25 },
       teapot: { ...common({ ratio: 0.85, lat: 50, spd: 8, wallPat: 1 }), teaMat: 0, teaColor: 0, teaLights: 1, teaCam: false, camX: 0, camY: 50, fxRatio: 0.57, flipX: false },
-      cube: { ...common({ ratio: 0.7, spd: 12, wallPat: 0 }), cubeTilt: 0, plSpd: 36, plRad: 0.9, plPow: 1 },
+      cube: { ...common({ ratio: 0.7, spd: 12, wallPat: 0 }), cubeTilt: 0, plSpd: 36, plRad: 0.9, plPow: 1, trailSec: 1 },
     },
   };
 }

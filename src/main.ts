@@ -11,7 +11,7 @@ import { polyhedra, MAX_FACES, MAX_EDGES, MAX_OUTLINE } from "./polyhedra";
 import { makeStarCube, eqAxesInDevice } from "./stars";
 import { makeCompassTextures } from "./compass";
 import { buildTeapot, TEA_TEX_W } from "./teapot";
-import { CubeFaces, CUBE_FACES, squareImage, saveFace, loadFaces } from "./cube";
+import { CubeFaces, CUBE_FACES, TRAIL_N, squareImage, saveFace, loadFaces } from "./cube";
 import { SnowGlobe, SNOW_BINS, SNOW_FBINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 import type { Mp4Writer } from "./videoExport";
@@ -37,7 +37,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
     "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights",
-    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLRef"]); }
+    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLRef", "uTrailP", "uTrailB", "uTrailOn"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -178,7 +178,7 @@ const RANGES: [string, Scope, number, string][] = [
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
   ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"], ["compDamp", "ball", 2, ""],
-  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"],
+  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["trailSec", "ball", 1, "秒"],
   ["vidSec", "app", -1, "秒"], ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
@@ -942,6 +942,20 @@ function drawScene(p: ScenePose, now: number, view?: { target: { fbo: WebGLFrame
       gl.uniform3fv(u.uPL, new Float32Array([...P1, ...P2]));
       gl.uniform1f(u.uPLPow, cb.plPow);
       gl.uniform1f(u.uPLRef, rho - h);
+      // 光の尾：今の角度から、進む向きと逆へ「公転の速さ × 尾の長さ（秒）」だけ（半周まで）の弧を TRAIL_N 本の線分に分ける
+      const tr0 = cb.plSpd * Math.PI / 180 * cb.trailSec, tr = Math.sign(tr0) * Math.min(Math.abs(tr0), Math.PI);
+      gl.uniform1i(u.uTrailOn, Math.abs(tr) > 1e-4 ? 1 : 0);
+      if (Math.abs(tr) > 1e-4) {
+        const pts = new Float32Array(2 * (TRAIL_N + 1) * 3), bs = new Float32Array(8);
+        [s1, s2].forEach((sv, i) => {
+          const at = (a: number) => [rho * (f0.x * Math.cos(a) + sv.x * Math.sin(a)), rho * (f0.y * Math.cos(a) + sv.y * Math.sin(a)), cz + rho * (f0.z * Math.cos(a) + sv.z * Math.sin(a))];
+          const a0 = plLon + i * Math.PI;   // 2 つ目の光は 180° ずらした角度（上の P2 と同じ）
+          for (let k = 0; k <= TRAIL_N; k++) pts.set(at(a0 - tr * k / TRAIL_N), (i * (TRAIL_N + 1) + k) * 3);
+          bs.set([...at(a0 - tr / 2), rho * Math.abs(tr) / 2], i * 4);   // 囲む球：弧の中ほどを中心に、弧の長さの半分
+        });
+        gl.uniform3fv(u.uTrailP, pts);
+        gl.uniform4fv(u.uTrailB, bs);
+      }
     }
     if (ballPat() === 8) {
       if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
