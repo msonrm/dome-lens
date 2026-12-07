@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",
+    "mediabunny": "^1.66.5",
     "teapot": "^1.0.0"
   },
   "private": true,

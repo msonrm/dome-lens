@@ -21,6 +21,8 @@ export interface AppSettings {
   ball: BallType;         // 選んでいる小球の種類
   tab: "dome" | "ball" | "all";
   tilt: boolean;          // 傾きセンサーを使う（次に開いたときも続ける）
+  vidSize: string;        // 動画の書き出しの大きさ（"view" 見えている通り、"480" 480×480）
+  vidSec: number;         // ループにできない動きの動画の長さ（秒）
 }
 
 export interface DomeProfile extends OpticsParams {
@@ -82,6 +84,7 @@ function defaults(): Store {
     app: {
       panelPos: "bottom", lightAz: 135, lightElev: 55, lightBearing: 315, D: 300, sensorRot: "auto",
       domeId: "d1", ball: "pattern", tab: "ball", tilt: false,
+      vidSize: "view", vidSec: 10,
     },
     domes: [{ id: "d1", name: "ドーム 1", ...DEFAULT_DOME }],
     balls: {

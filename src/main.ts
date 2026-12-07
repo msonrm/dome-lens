@@ -13,6 +13,7 @@ import { makeCompassTextures } from "./compass";
 import { buildTeapot, TEA_TEX_W } from "./teapot";
 import { SnowGlobe, SNOW_BINS, SNOW_FBINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
+import type { Mp4Writer } from "./videoExport";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hint = $("hint");
@@ -175,12 +176,12 @@ const RANGES: [string, Scope, number, string][] = [
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
   ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"], ["compDamp", "ball", 2, ""],
-  ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
+  ["vidSec", "app", -1, "秒"], ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
 const SELECTS: [string, Scope, boolean][] = [
   ["n2", "dome", true], ["pat", "ball", true], ["wallPat", "ball", true], ["polyKind", "ball", true], ["polyColor", "ball", true],
-  ["rdRes", "ball", true], ["rdVary", "ball", true], ["skyMode", "ball", false], ["touch", "ball", false], ["sensorRot", "app", false], ["snowN", "ball", true],
+  ["rdRes", "ball", true], ["rdVary", "ball", true], ["skyMode", "ball", false], ["touch", "ball", false], ["sensorRot", "app", false], ["vidSize", "app", false], ["snowN", "ball", true],
   ["teaMat", "ball", true], ["teaColor", "ball", true], ["teaLights", "ball", true],
 ];
 const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
@@ -461,6 +462,7 @@ function sync() {
   show($("lightSensor"), tiltOn);
   $("ui").classList.toggle("top", A.panelPos === "top");
   $("calDone").style.display = calMode && $("ui").classList.contains("hidden") ? "block" : "none";
+  updateVidInfo();
 }
 for (const [id, sc] of RANGES) $<HTMLInputElement>(id).addEventListener("input", e => {
   target(sc)[id] = parseFloat((e.target as HTMLInputElement).value);
@@ -614,10 +616,268 @@ let ballHeading: number | null = null;
 // 光の向き（端末座標）。方位センサーの細かい揺れを抑えるために平滑化する
 let lightSm: Vec3 | null = null;
 const hud = $("hud");
+// ---------- 動画の書き出し ----------
+// 録画を始めたときの物体の向きと光を固定し、1 コマずつ時間を進めて描いて MP4 にする。
+// 自転する物体（模様の球・多面体・ティーポット）は 1 周をちょうど整数コマにして、ループしても継ぎ目が出ないようにする
+const VID_FPS = 30;
+let exporting = false, exportCancel = false;
+let vidUrl: string | null = null;
+const vidStatus = $("vidStatus"), vidInfo = $("vidInfo");
+const bVid = $<HTMLButtonElement>("bVid"), bVidCancel = $<HTMLButtonElement>("bVidCancel");
+const vidLink = $<HTMLAnchorElement>("vidLink");
+/** 書き出す動画の一辺（画素、偶数） */
+function vidSide(): number {
+  if (A.vidSize === "480") return 480;
+  const n = Math.round(dome.cal!.diam * (window.devicePixelRatio || 1));
+  return Math.max(16, n - (n % 2));
+}
+/** ループにできるか（自転する物体で、速さが 0 でない） */
+const vidLoops = () => (A.ball === "pattern" || A.ball === "poly" || A.ball === "teapot") && ball().spd !== 0;
+/** コマ数 */
+const vidFrames = () => vidLoops() ? Math.max(1, Math.round(360 / Math.abs(ball().spd) * VID_FPS)) : Math.max(1, Math.round(A.vidSec * VID_FPS));
+function updateVidInfo() {
+  const n = vidSide(), f = vidFrames(), sec = (f / VID_FPS).toFixed(1);
+  vidInfo.textContent = vidLoops()
+    ? `${n}×${n}・${VID_FPS}fps・1 周 ${sec} 秒（${f} コマ）。最後のコマの次が最初のコマにつながるので、ループ再生しても継ぎ目は出ません。`
+    : `${n}×${n}・${VID_FPS}fps・${sec} 秒（${f} コマ）。この物体はループにならないので、長さを指定して書き出します。`;
+  show($("vidSecRow"), !vidLoops());
+}
+async function exportVideo() {
+  if (exporting || !lastPose) return;
+  const n = vidSide(), frames = vidFrames(), loops = vidLoops();
+  bVid.disabled = true;
+  // 書き出しの部品（MP4 にまとめるライブラリを含む）は、使うときに読み込む
+  let mod: typeof import("./videoExport");
+  try { mod = await import("./videoExport"); }
+  catch (e) { vidStatus.textContent = "書き出しの部品を読み込めませんでした：" + String(e); bVid.disabled = false; return; }
+  const { FrameTarget, Mp4Writer, mp4Unsupported } = mod;
+  const why = await mp4Unsupported(n);
+  if (why) { vidStatus.textContent = why; bVid.disabled = false; return; }
+  // 録画を始めたときの向き・光・星空の向きを固定（部屋 → 端末の変換も、そのときの値で固定する）
+  const p0 = lastPose;
+  const X = p0.toDev({ x: 1, y: 0, z: 0 }), Y = p0.toDev({ x: 0, y: 1, z: 0 }), Z = p0.toDev({ x: 0, y: 0, z: 1 });
+  const pose: ScenePose = { ...p0, toDev: v => ({ x: v.x * X.x + v.y * Y.x + v.z * Z.x, y: v.x * X.y + v.y * Y.y + v.z * Z.y, z: v.x * X.z + v.y * Y.z + v.z * Z.z }), clock: Date.now() };
+  const lon0 = lon;
+  const dLon = loops ? Math.sign(ball().spd) * 2 * Math.PI / frames : ball().spd * Math.PI / 180 / VID_FPS;
+  // チューリングパターンは画面で見ている速さに近づける（画面は 1 描画ごとに rdSteps 回計算している）
+  const rdMul = Math.max(1, (fps || 60) / VID_FPS);
+  exporting = true; exportCancel = false;
+  bVidCancel.hidden = false; vidLink.hidden = true;
+  if (vidUrl) { URL.revokeObjectURL(vidUrl); vidUrl = null; }
+  const gl = renderer.context;
+  const ft = new FrameTarget(gl, n, n);
+  const D = dome.cal!.diam;
+  const view = { target: ft, centerPx: [D / 2, D / 2] as [number, number], sizePx: [D, D] as [number, number] };
+  let writer: Mp4Writer | null = null;
+  const t0 = performance.now();
+  try {
+    writer = await Mp4Writer.create(n, VID_FPS);
+    let clock = t0;
+    for (let i = 0; i < frames; i++) {
+      if (exportCancel) break;
+      lon = lon0 + dLon * i;
+      drawScene(pose, clock, view);
+      await writer.add(ft.read(), i);
+      advanceScene(pose, 1 / VID_FPS, clock, rdMul, false);
+      clock += 1000 / VID_FPS;
+      if (i % 5 === 0 || i === frames - 1) {
+        vidStatus.textContent = `書き出し中… ${i + 1} / ${frames} コマ（${Math.round((i + 1) / frames * 100)}%）`;
+        await new Promise(r => setTimeout(r, 0));   // 画面の表示を更新させる
+      }
+    }
+    if (exportCancel) {
+      await writer.cancel();
+      vidStatus.textContent = "書き出しを中止しました。";
+    } else {
+      const blob = await writer.finish();
+      vidUrl = URL.createObjectURL(blob);
+      const d = new Date(), z = (x: number) => String(x).padStart(2, "0");
+      vidLink.href = vidUrl;
+      vidLink.download = `dome-lens-${A.ball}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.mp4`;
+      vidLink.hidden = false;
+      vidStatus.textContent = `書き出しました（${(blob.size / 1048576).toFixed(1)} MB、${((performance.now() - t0) / 1000).toFixed(0)} 秒かかりました）。`;
+    }
+  } catch (e) {
+    try { await writer?.cancel(); } catch { /* なし */ }
+    vidStatus.textContent = "書き出しに失敗しました：" + (e instanceof Error ? e.message : String(e));
+  } finally {
+    ft.dispose();
+    lon = lon0;
+    exporting = false;
+    bVid.disabled = false; bVidCancel.hidden = true;
+  }
+}
+bVid.onclick = () => { void exportVideo(); };
+bVidCancel.onclick = () => { exportCancel = true; };
+
 let lon = 139.7 * Math.PI / 180, prev = performance.now(), hudAt = 0;
+
+// ---------- 場面を進めて描く（画面の表示と動画の書き出しで共用） ----------
+/** 1 コマの物体の向きと光。書き出しでは録画を始めたときの値に固定する */
+interface ScenePose {
+  bx: Vec3; by: Vec3; bz: Vec3;        // 物体の座標軸（端末座標）
+  zb: Vec3;                             // 重力の上
+  light: Vec3;                          // 光の向き
+  toDev: (v: Vec3) => Vec3;             // 部屋の座標 → 端末座標（星空の内壁の向き）
+  clock?: number;                       // 星空の内壁に使う時刻（書き出しでは固定）
+}
+let lastPose: ScenePose | null = null;
+/** 物体の座標軸（スノードームは家ごと自転の角度 lon だけ回す） */
+function sceneAxes(p: ScenePose) {
+  if (A.ball !== "snow") return { xb: p.bx, yb: p.by, zb: p.bz };
+  return { xb: rotateAbout(p.bx, p.bz, lon), yb: rotateAbout(p.by, p.bz, lon), zb: p.bz };
+}
+/** 時間で動くもの（雪、チューリングパターン、天球）を dt 秒進める。rdMul はチューリングパターンの 1 コマの計算回数の倍率 */
+function advanceScene(p: ScenePose, dt: number, now: number, rdMul: number, liveSky: boolean) {
+  if (A.ball === "snow") {
+    // スノードーム：家ごとゆっくり回す（自転の速さ）。雪は小球の座標で動かす
+    const { xb: bx, yb: by, zb: bz } = sceneAxes(p), zb = p.zb;
+    snowUp = [dot(zb, bx), dot(zb, by), dot(zb, bz)];
+    const sb = ST.balls.snow;
+    if (!snow) snow = new SnowGlobe(sb.snowN);
+    if (snow.n !== sb.snowN) snow.setCount(sb.snowN);
+    if (sb.snowEvery > 0 && snow.sinceStir > sb.snowEvery) snow.stir(1, snowUp);
+    // 目の位置を小球の座標で（中心を原点、小球の半径を 1）
+    const eye = eyeFromAngles(dome, A.D, 0, 0), g = geometry(dome), rIn = g.R * ball().ratio;
+    const ex = eye.x, ey = eye.y, ez = eye.z - g.cz;
+    snow.step(dt, snowUp, sb.snowFall, [(ex * bx.x + ey * bx.y + ez * bx.z) / rIn, (ex * by.x + ey * by.y + ez * by.z) / rIn, (ex * bz.x + ey * bz.y + ez * bz.z) / rIn]);
+  }
+  // チューリングパターンを進める（小球に固定した座標で計算）
+  if (ballPat() === 3) {
+    const field = ensureRD();
+    if (field && ST.balls.rd.rdSteps > 0) {
+      const t = ST.balls.rd.rdAxisTilt * Math.PI / 180;
+      field.step(Math.max(1, Math.round(ST.balls.rd.rdSteps * rdMul)), {
+        a: [ST.balls.rd.rdFA, ST.balls.rd.rdKA], b: [ST.balls.rd.rdFB, ST.balls.rd.rdKB],
+        axis: [Math.sin(t), 0, Math.cos(t)],
+        blend: ST.balls.rd.rdVary ? ST.balls.rd.rdBlend : 0,
+      });
+      if (now - probeAt > 1500) {
+        probeAt = now;
+        if (field.maxV() < 0.04) field.sprinkle();
+      }
+    }
+  }
+  // 天球：現在時刻なら1秒ごと、指定日時なら変更時に計算し直す（書き出し中は止める）
+  if (liveSky && ballPat() === 5 && (skyDirty || (ST.balls.sky.skyMode === "now" && now - skyAt > 1000))) {
+    const d = skyDate();
+    try { sky = computeSky(d); updateSkyInfo(d); } catch (e) { hint.textContent = "天体の計算に失敗しました：" + String(e); }
+    skyAt = now; skyDirty = false;
+  }
+}
+/** 1 コマ描く。view を渡すとその描画先へ（動画の書き出し）、なければ画面へ */
+function drawScene(p: ScenePose, now: number, view?: { target: { fbo: WebGLFramebuffer; w: number; h: number }; centerPx: [number, number]; sizePx: [number, number] }) {
+  const { xb, yb, zb: zbR } = sceneAxes(p);
+  const field = ballPat() === 3 ? ensureRD() : null;
+  const E = eyeFromAngles(dome, A.D, 0, 0);   // 画面に正対した固定の視点
+  const R = (dome.d * dome.d / 4 + Math.min(dome.h, dome.d / 2) ** 2) / (2 * Math.min(dome.h, dome.d / 2));
+  renderer.draw({
+    optics: dome, eye: E, corrected: true,
+    centerPx: view?.centerPx ?? [dome.cal!.cx, dome.cal!.cy], pxPerMm: pxPerMm(), sizePx: view?.sizePx ?? [W, H],
+    lat: ball().lat * Math.PI / 180, lon,
+    light: p.light,
+  }, (gl, u) => {
+    gl.uniform1f(u.uInnerR, R * ball().ratio);
+    gl.uniform3f(u.uBx, xb.x, xb.y, xb.z);
+    gl.uniform3f(u.uBy, yb.x, yb.y, yb.z);
+    gl.uniform3f(u.uBz, zbR.x, zbR.y, zbR.z);
+    gl.uniform1i(u.uBallPat, ballPat());
+    gl.uniform1i(u.uWallPat, ball().wallPat);
+    gl.uniform1i(u.uWireN, wires.pads.length || 5);   // 登録した線の本数（未登録なら 5 本）
+    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : ballPat() === 7 ? 0.45 : ballPat() === 9 ? (ST.balls.teapot.teaMat === 2 ? 0.25 : 0.5) : 1.0);   // 天球とスノードームは透けるので影は薄く
+    if (ballPat() === 5 && sky) {
+      const flat = (vs: number[][]) => new Float32Array(vs.flat());
+      gl.uniform3fv(u.uBodyDir, flat(sky.bodies.map(b => b.dir)));
+      gl.uniform3fv(u.uBodyCol, flat(sky.bodies.map(b => b.color)));
+      gl.uniform1fv(u.uBodySize, new Float32Array(sky.bodies.map(b => b.size)));
+      const asp = sky.aspects.slice(0, 21);
+      const pad = (a: number[][], n: number) => { while (a.length < n) a.push([0, 0, 0]); return a; };
+      gl.uniform3fv(u.uAspA, flat(pad(asp.map(a => sky!.bodies[a.a].dir), 21)));
+      gl.uniform3fv(u.uAspB, flat(pad(asp.map(a => sky!.bodies[a.b].dir), 21)));
+      const cols = asp.map(a => { const c = ASPECTS.find(x => x.kind === a.kind)!.color; return [c[0], c[1], c[2], a.exactness]; });
+      while (cols.length < 21) cols.push([0, 0, 0, 0]);
+      gl.uniform4fv(u.uAspC, new Float32Array(cols.flat()));
+      gl.uniform1i(u.uAspN, asp.length);
+      gl.uniform1f(u.uBelowDark, ST.balls.sky.belowDark);
+      gl.uniform3fv(u.uEc0, sky.ec0); gl.uniform3fv(u.uEc90, sky.ec90);
+      gl.uniform3fv(u.uEcN, sky.ecN); gl.uniform3fv(u.uNcp, sky.ncp);
+    }
+    // 鏡面球：カメラ位置・画角・左右の向きは表面モードの設定を使う
+    const camOn = (ballPat() === 4 || ballPat() === 9) && updateCamTexture(gl);
+    gl.uniform1i(u.uCamOn, camOn ? 1 : 0);
+    gl.uniform1i(u.uCam, 2);
+    if (camOn) {
+      const w = camVideo.videoWidth, h = camVideo.videoHeight;
+      const cc = camCfg();
+      gl.uniform3f(u.uCamPos, cc.camX, cc.camY, dome.glass);
+      gl.uniform1f(u.uCamF, cc.fxRatio * Math.max(w, h));
+      gl.uniform2f(u.uCamSize, w, h);
+      gl.uniform1f(u.uCamFlip, cc.flipX ? 1 : -1);
+      gl.uniform1f(u.uFaceZ, E.z);
+      gl.uniform1f(u.uSpread, ST.balls.mirror.spread);
+      gl.uniform1f(u.uCamSat, ballPat() === 4 ? ST.balls.mirror.camSat : 1);
+    }
+    // 星空の内壁：初めて使うときに星のキューブマップを作る
+    gl.uniform1i(u.uStars, 4);
+    if (ball().wallPat === 6) {
+      if (!starTex) {
+        try { starTex = makeStarCube(gl); } catch (e) { hint.textContent = "星空を作れませんでした：" + String(e); }
+      }
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, starTex);
+      gl.activeTexture(gl.TEXTURE0);
+      const [ex, ey, ez] = eqAxesInDevice(A.ball === "sky" ? skyDate() : new Date(p.clock ?? Date.now()), p.toDev);
+      gl.uniform3f(u.uEqX, ex.x, ex.y, ex.z); gl.uniform3f(u.uEqY, ey.x, ey.y, ey.z); gl.uniform3f(u.uEqZ, ez.x, ez.y, ez.z);
+      gl.uniform1i(u.uStarLines, ball().starLines ? 1 : 0);
+    }
+    if (ballPat() === 6) {
+      gl.uniform1i(u.uPolyN, updatePolyTexture(gl));
+      gl.uniform1i(u.uPoly, 3);
+      gl.uniform1f(u.uPolyAlpha, ST.balls.poly.polyAlpha);
+      gl.uniform1i(u.uPolyColor, ST.balls.poly.polyColor);
+      gl.uniform1i(u.uPolyGen, POLYS[Math.max(0, Math.min(POLYS.length - 1, ST.balls.poly.polyKind))].general ? 1 : 0);
+    }
+    if (ballPat() === 7 && snow) {
+      updateSnowTextures(gl, snow);
+      gl.uniform1i(u.uSnowP, 5); gl.uniform1i(u.uSnowS, 6); gl.uniform1i(u.uSnowCell, 7); gl.uniform1i(u.uSnowSCell, 8);
+      gl.uniform3f(u.uSnowE1, ...snow.e1); gl.uniform3f(u.uSnowE2, ...snow.e2); gl.uniform3f(u.uSnowEV, ...snow.ev);
+      gl.uniform1f(u.uTime, (now / 1000) % 1000);
+    }
+    if (ballPat() === 9) {
+      if (!teaTex) {
+        const t = buildTeapot();
+        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris), nNode: t.nNode };
+      }
+      gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, teaTex.node);
+      gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, teaTex.tri);
+      gl.activeTexture(gl.TEXTURE0);
+      const tp = ST.balls.teapot;
+      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12); gl.uniform1i(u.uTeaNodeN, teaTex.nNode);
+      gl.uniform1i(u.uTeaMat, tp.teaMat); gl.uniform1i(u.uTeaLights, tp.teaLights);
+      gl.uniform3f(u.uTeaCol, ...TEA_COLORS[tp.teaColor] ?? TEA_COLORS[0]);
+    }
+    if (ballPat() === 8) {
+      if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
+      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);
+      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, compTex.cap);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(u.uCompBand, 9); gl.uniform1i(u.uCompCap, 10);
+    }
+    if (field) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, field.texture);
+      gl.uniform1i(u.uField, 1);
+      gl.uniform1f(u.uFieldN, field.n);
+      gl.activeTexture(gl.TEXTURE0);
+    }
+  }, view?.target);
+}
+
 let frames = 0, fps = 0, fpsAt = performance.now();
 
 function frame(now: number) {
+  // 動画の書き出し中は画面を描かない（GPU を書き出しに回す）
+  if (exporting) { prev = now; requestAnimationFrame(frame); return; }
   const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
   lon += ball().spd * Math.PI / 180 * dt;
   frames++;
@@ -701,154 +961,12 @@ function frame(now: number) {
     const wob = (v: Vec3) => ap(rotateByVec(v, rollA.x, rollA.y));
     bx = wob(xb); by = wob(yb); bz = wob(zb);
   }
-  if (A.ball === "snow") {
-    // スノードーム：家ごとゆっくり回す（自転の速さ）。雪は小球の座標で動かす
-    bx = rotateAbout(bx, bz, lon); by = rotateAbout(by, bz, lon);
-    snowUp = [dot(zb, bx), dot(zb, by), dot(zb, bz)];
-    const sb = ST.balls.snow;
-    if (!snow) snow = new SnowGlobe(sb.snowN);
-    if (snow.n !== sb.snowN) snow.setCount(sb.snowN);
-    if (sb.snowEvery > 0 && snow.sinceStir > sb.snowEvery) snow.stir(1, snowUp);
-    // 目の位置を小球の座標で（中心を原点、小球の半径を 1）
-    const eye = eyeFromAngles(dome, A.D, 0, 0), g = geometry(dome), rIn = g.R * ball().ratio;
-    const ex = eye.x, ey = eye.y, ez = eye.z - g.cz;
-    snow.step(dt, snowUp, sb.snowFall, [(ex * bx.x + ey * bx.y + ez * bx.z) / rIn, (ex * by.x + ey * by.y + ez * by.z) / rIn, (ex * bz.x + ey * bz.y + ez * bz.z) / rIn]);
-  }
-  xb = bx; yb = by;
-  const zbR = bz;
   if (!lightSm) lightSm = lightTarget;
   const al = 1 - Math.exp(-dt / 0.15);
   lightSm = norm({ x: lightSm.x + (lightTarget.x - lightSm.x) * al, y: lightSm.y + (lightTarget.y - lightSm.y) * al, z: lightSm.z + (lightTarget.z - lightSm.z) * al });
-  const light = lightSm;
-
-  // チューリングパターンを進める（小球に固定した座標で計算）
-  let field: ReactionDiffusion | null = null;
-  if (ballPat() === 3) {
-    field = ensureRD();
-    if (field && ST.balls.rd.rdSteps > 0) {
-      const t = ST.balls.rd.rdAxisTilt * Math.PI / 180;
-      field.step(Math.round(ST.balls.rd.rdSteps), {
-        a: [ST.balls.rd.rdFA, ST.balls.rd.rdKA], b: [ST.balls.rd.rdFB, ST.balls.rd.rdKB],
-        axis: [Math.sin(t), 0, Math.cos(t)],
-        blend: ST.balls.rd.rdVary ? ST.balls.rd.rdBlend : 0,
-      });
-      if (now - probeAt > 1500) {
-        probeAt = now;
-        if (field.maxV() < 0.04) field.sprinkle();
-      }
-    }
-  }
-
-  // 天球：現在時刻なら1秒ごと、指定日時なら変更時に計算し直す
-  if (ballPat() === 5 && (skyDirty || (ST.balls.sky.skyMode === "now" && now - skyAt > 1000))) {
-    const d = skyDate();
-    try { sky = computeSky(d); updateSkyInfo(d); } catch (e) { hint.textContent = "天体の計算に失敗しました：" + String(e); }
-    skyAt = now; skyDirty = false;
-  }
-
-  const E = eyeFromAngles(dome, A.D, 0, 0);   // 画面に正対した固定の視点
-  const R = (dome.d * dome.d / 4 + Math.min(dome.h, dome.d / 2) ** 2) / (2 * Math.min(dome.h, dome.d / 2));
-  renderer.draw({
-    optics: dome, eye: E, corrected: true,
-    centerPx: [dome.cal!.cx, dome.cal!.cy], pxPerMm: pxPerMm(), sizePx: [W, H],
-    lat: ball().lat * Math.PI / 180, lon,
-    light,
-  }, (gl, u) => {
-    gl.uniform1f(u.uInnerR, R * ball().ratio);
-    gl.uniform3f(u.uBx, xb.x, xb.y, xb.z);
-    gl.uniform3f(u.uBy, yb.x, yb.y, yb.z);
-    gl.uniform3f(u.uBz, zbR.x, zbR.y, zbR.z);
-    gl.uniform1i(u.uBallPat, ballPat());
-    gl.uniform1i(u.uWallPat, ball().wallPat);
-    gl.uniform1i(u.uWireN, wires.pads.length || 5);   // 登録した線の本数（未登録なら 5 本）
-    gl.uniform1f(u.uShadowK, ballPat() === 5 ? 0.3 : ballPat() === 7 ? 0.45 : ballPat() === 9 ? (ST.balls.teapot.teaMat === 2 ? 0.25 : 0.5) : 1.0);   // 天球とスノードームは透けるので影は薄く
-    if (ballPat() === 5 && sky) {
-      const flat = (vs: number[][]) => new Float32Array(vs.flat());
-      gl.uniform3fv(u.uBodyDir, flat(sky.bodies.map(b => b.dir)));
-      gl.uniform3fv(u.uBodyCol, flat(sky.bodies.map(b => b.color)));
-      gl.uniform1fv(u.uBodySize, new Float32Array(sky.bodies.map(b => b.size)));
-      const asp = sky.aspects.slice(0, 21);
-      const pad = (a: number[][], n: number) => { while (a.length < n) a.push([0, 0, 0]); return a; };
-      gl.uniform3fv(u.uAspA, flat(pad(asp.map(a => sky!.bodies[a.a].dir), 21)));
-      gl.uniform3fv(u.uAspB, flat(pad(asp.map(a => sky!.bodies[a.b].dir), 21)));
-      const cols = asp.map(a => { const c = ASPECTS.find(x => x.kind === a.kind)!.color; return [c[0], c[1], c[2], a.exactness]; });
-      while (cols.length < 21) cols.push([0, 0, 0, 0]);
-      gl.uniform4fv(u.uAspC, new Float32Array(cols.flat()));
-      gl.uniform1i(u.uAspN, asp.length);
-      gl.uniform1f(u.uBelowDark, ST.balls.sky.belowDark);
-      gl.uniform3fv(u.uEc0, sky.ec0); gl.uniform3fv(u.uEc90, sky.ec90);
-      gl.uniform3fv(u.uEcN, sky.ecN); gl.uniform3fv(u.uNcp, sky.ncp);
-    }
-    // 鏡面球：カメラ位置・画角・左右の向きは表面モードの設定を使う
-    const camOn = (ballPat() === 4 || ballPat() === 9) && updateCamTexture(gl);
-    gl.uniform1i(u.uCamOn, camOn ? 1 : 0);
-    gl.uniform1i(u.uCam, 2);
-    if (camOn) {
-      const w = camVideo.videoWidth, h = camVideo.videoHeight;
-      const cc = camCfg();
-      gl.uniform3f(u.uCamPos, cc.camX, cc.camY, dome.glass);
-      gl.uniform1f(u.uCamF, cc.fxRatio * Math.max(w, h));
-      gl.uniform2f(u.uCamSize, w, h);
-      gl.uniform1f(u.uCamFlip, cc.flipX ? 1 : -1);
-      gl.uniform1f(u.uFaceZ, E.z);
-      gl.uniform1f(u.uSpread, ST.balls.mirror.spread);
-      gl.uniform1f(u.uCamSat, ballPat() === 4 ? ST.balls.mirror.camSat : 1);
-    }
-    // 星空の内壁：初めて使うときに星のキューブマップを作る
-    gl.uniform1i(u.uStars, 4);
-    if (ball().wallPat === 6) {
-      if (!starTex) {
-        try { starTex = makeStarCube(gl); } catch (e) { hint.textContent = "星空を作れませんでした：" + String(e); }
-      }
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_CUBE_MAP, starTex);
-      gl.activeTexture(gl.TEXTURE0);
-      const toDev = sensing ? (v: Vec3) => tilt.toDevice(v) : (v: Vec3) => v;
-      const [ex, ey, ez] = eqAxesInDevice(A.ball === "sky" ? skyDate() : new Date(), toDev);
-      gl.uniform3f(u.uEqX, ex.x, ex.y, ex.z); gl.uniform3f(u.uEqY, ey.x, ey.y, ey.z); gl.uniform3f(u.uEqZ, ez.x, ez.y, ez.z);
-      gl.uniform1i(u.uStarLines, ball().starLines ? 1 : 0);
-    }
-    if (ballPat() === 6) {
-      gl.uniform1i(u.uPolyN, updatePolyTexture(gl));
-      gl.uniform1i(u.uPoly, 3);
-      gl.uniform1f(u.uPolyAlpha, ST.balls.poly.polyAlpha);
-      gl.uniform1i(u.uPolyColor, ST.balls.poly.polyColor);
-      gl.uniform1i(u.uPolyGen, POLYS[Math.max(0, Math.min(POLYS.length - 1, ST.balls.poly.polyKind))].general ? 1 : 0);
-    }
-    if (ballPat() === 7 && snow) {
-      updateSnowTextures(gl, snow);
-      gl.uniform1i(u.uSnowP, 5); gl.uniform1i(u.uSnowS, 6); gl.uniform1i(u.uSnowCell, 7); gl.uniform1i(u.uSnowSCell, 8);
-      gl.uniform3f(u.uSnowE1, ...snow.e1); gl.uniform3f(u.uSnowE2, ...snow.e2); gl.uniform3f(u.uSnowEV, ...snow.ev);
-      gl.uniform1f(u.uTime, (now / 1000) % 1000);
-    }
-    if (ballPat() === 9) {
-      if (!teaTex) {
-        const t = buildTeapot();
-        teaTex = { node: dataTexInit(gl, 11, TEA_TEX_W, t.nodeRows, t.nodes), tri: dataTexInit(gl, 12, TEA_TEX_W, t.triRows, t.tris), nNode: t.nNode };
-      }
-      gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, teaTex.node);
-      gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, teaTex.tri);
-      gl.activeTexture(gl.TEXTURE0);
-      const tp = ST.balls.teapot;
-      gl.uniform1i(u.uTeaNode, 11); gl.uniform1i(u.uTeaTri, 12); gl.uniform1i(u.uTeaNodeN, teaTex.nNode);
-      gl.uniform1i(u.uTeaMat, tp.teaMat); gl.uniform1i(u.uTeaLights, tp.teaLights);
-      gl.uniform3f(u.uTeaCol, ...TEA_COLORS[tp.teaColor] ?? TEA_COLORS[0]);
-    }
-    if (ballPat() === 8) {
-      if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
-      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);
-      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, compTex.cap);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(u.uCompBand, 9); gl.uniform1i(u.uCompCap, 10);
-    }
-    if (field) {
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, field.texture);
-      gl.uniform1i(u.uField, 1);
-      gl.uniform1f(u.uFieldN, field.n);
-      gl.activeTexture(gl.TEXTURE0);
-    }
-  });
+  lastPose = { bx, by, bz, zb, light: lightSm, toDev: sensing ? (v: Vec3) => tilt.toDevice(v) : (v: Vec3) => v };
+  advanceScene(lastPose, dt, now, 1, true);
+  drawScene(lastPose, now);
 
   if (now - hudAt > 250) {
     hudAt = now;

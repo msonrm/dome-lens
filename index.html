@@ -262,6 +262,19 @@
       </select><span></span></label>
       <div class="hint">傾けたときの物体や光の向きが画面とずれるときに選びます。通常は「自動」。</div>
     </details>
+    <details open>
+      <summary>動画の書き出し</summary>
+      <label class="s">大きさ<select id="vidSize">
+        <option value="view">見えている通り</option>
+        <option value="480">480×480</option>
+      </select><span></span></label>
+      <label class="s" id="vidSecRow">長さ<input id="vidSec" type="range" min="1" max="120" step="1"><output></output></label>
+      <div class="hint" id="vidInfo"></div>
+      <div class="row"><button id="bVid">動画を書き出す（MP4）</button><button id="bVidCancel" hidden>中止</button></div>
+      <div class="row"><a id="vidLink" class="btn" hidden>動画を保存</a></div>
+      <div class="hint" id="vidStatus"></div>
+      <div class="hint">ドームの円にぴったり収まる正方形の動画を、同じ構造の別の球体ディスプレイで再生するためのものです。押したときの物体の向きと光をそのまま使い、書き出し中はセンサーや触れた動きでは変わりません。チューリングパターンやスノードームなどはループにならないので、長さを指定します。鏡面球のインカメラの映像は、書き出しにかかる時間のぶん早送りのように映ります。</div>
+    </details>
     <div class="hint">薄いガラスの球の中が空気で、中心に物体が浮かんでいる見立てです（実物のドームのレンズ効果は打ち消して描きます）。画面に正対して見る前提で、顔の追跡は使いません。傾きセンサーを有効にすると、物体は重力に対して水平を保ち、光も部屋に固定されます。設定は自動で保存されます（ドームの設定はドームごと、球体内部の設定は物体の種類ごと）。</div>
   </section>
   </div>
