@@ -86,6 +86,7 @@
         <option value="compass">球形コンパス</option>
         <option value="teapot">ティーポット</option>
         <option value="cube">立方体（看板）</option>
+        <option value="sundial">日時計（ジャンタル・マンタル）</option>
       </select>
     </div>
 
@@ -165,6 +166,11 @@
       <div class="hint">6 面に画像を貼った立方体が回り、2 つの点光源がまわりを回ります。画像は中央で正方形に切り抜かれ、この端末に保存されます（透明な所は白い地）。正面は画面から出る向き、回転軸は画面の上方向で、傾きセンサーを使っていても端末に固定です。スマホをスタンドに斜めに立てかけるときは、回転軸の傾きを立てかけた角度にすると立方体がまっすぐ立ちます（正で軸の上側が手前へ）。光の軌道は正面と真後ろを通る 2 本の円で、正面から見て「/」と「\」に 45° 傾いています。2 つの光は反対側を回るので、片方が手前にいるとき、もう片方は奥にいます。光の軌道は、立方体に当たらないよう必要なら外へ広げます。光の通った軌道には、光る尾が少しの間残ります（光の尾の長さは、光がその時間に進む分。0 で尾なし。公転を止めると尾も消えます）。部屋の光（「全体」タブ）は使いません。</div>
     </div>
 
+    <div data-ball="sundial">
+      <div class="hint">インドのジャイプルにあるジャンタル・マンタルの、ナリヴァラヤ・ヤントラ（二重の赤道日時計）を東京に置いたものです。円筒の軸は天の北極に向き（東京の緯度 35.7° だけ北へ起こしてある）、両端の文字盤は赤道面と平行です。軸に沿った鉄の指針の影で時刻を読みます（1 時間ごとの線、外の帯に 6°＝24 分ごとと 1° ごとの目盛り）。太陽が赤道より北にいる春分から秋分までは上を向いた北の面が、秋分から春分までは下を向いた南の面が照らされます。南の面は上からは見えないので、スマホを立てて画面を南へ向けるか、「触れたとき」を「回ったまま」にして転がして見てください（太陽も一緒に回るので、影は正しいままです）。照らすのは東京の今の太陽だけで、夜は影ができません。傾きセンサーを有効にすると実際の方角にそろいます。センサーなしでは、端末を水平に置いて画面の上端が北の前提です。部屋の光（「全体」タブ）は使いません。</div>
+      <div class="info" id="dialInfo"></div>
+    </div>
+
     <div data-ball="compass">
       <label class="s">揺れの止まりやすさ<input id="compDamp" type="range" min="0.05" max="1" step="0.05"><output></output></label>
       <div class="hint">液体に浮かぶ黒い球に方位の目盛りがあり、傾きセンサー使用中は本当の北を指します（上の面のコンパスローズは上から、赤道の目盛りは横から読めます）。スマホを回すと球は液体に少し引きずられ、行き過ぎて揺れながら北に戻ります。揺れの止まりやすさが小さいほど長く揺れます。センサーを使わないときは、北が画面の上です。</div>
@@ -175,7 +181,7 @@
     <label class="s" data-ball="pattern rd poly snow teapot cube">自転の速さ<input id="spd" type="range" min="-60" max="60" step="1"><output></output></label>
     <label class="s" data-ball="pattern rd poly snow teapot">物体の追従<input id="followTau" type="range" min="0.2" max="10" step="0.1"><output></output></label>
     <div class="hint" data-ball="pattern rd poly snow teapot">物体の追従＝傾きセンサー使用中にスマホを水平に回したとき、物体が追いつくまでの時間。</div>
-    <label class="s" data-ball="pattern rd poly sky snow compass teapot cube">触れたとき<select id="touch"></select><span></span></label>
+    <label class="s" data-ball="pattern rd poly sky snow compass teapot cube sundial">触れたとき<select id="touch"></select><span></span></label>
     <label class="s">内壁<select id="wallPat">
       <option value="0">無地</option>
       <option value="1">方眼</option>

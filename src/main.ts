@@ -12,6 +12,7 @@ import { makeStarCube, eqAxesInDevice } from "./stars";
 import { makeCompassTextures } from "./compass";
 import { buildTeapot, TEA_TEX_W } from "./teapot";
 import { CubeFaces, CUBE_FACES, TRAIL_N, squareImage, saveFace, loadFaces } from "./cube";
+import { sunState, sunText, type SunState } from "./sundial";
 import { SnowGlobe, SNOW_BINS, SNOW_FBINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 import type { Mp4Writer } from "./videoExport";
@@ -24,8 +25,8 @@ const ST: Store = loadStore();
 const A = ST.app;
 let dome: DomeProfile = ST.domes.find(d => d.id === A.domeId)!;
 const ball = (): BallCommon => ST.balls[A.ball];
-/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板） */
-const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8, teapot: 9, cube: 10 })[A.ball];
+/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板）、11 日時計 */
+const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8, teapot: 9, cube: 10, sundial: 11 })[A.ball];
 let saveTimer = 0;
 const saveAll = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveStore(ST), 200); };
 
@@ -37,14 +38,16 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
     "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights",
-    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn"]); }
+    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn",
+    "uSun", "uSunK", "uDialAmb"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
 function resize() {
   W = window.innerWidth; H = window.innerHeight;
   // ティーポットは光線を三角形の集まりに当てるので重い。縦横 0.75 倍の解像度で描いて拡大する（画素数は約半分）
-  renderer.resize(W, H, (window.devicePixelRatio || 1) * (A.ball === "teapot" ? 0.75 : 1));
+  // 日時計も視線と影を形の距離場でたどるので重く、同じく 0.75 倍にする
+  renderer.resize(W, H, (window.devicePixelRatio || 1) * (A.ball === "teapot" || A.ball === "sundial" ? 0.75 : 1));
   ensureCal();
   placeRing();
 }
@@ -197,6 +200,7 @@ const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   compass: [["sky", "回って北に戻る"], ["none", "動かない"]],
   teapot: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
   cube: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
+  sundial: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
 };
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
@@ -276,6 +280,18 @@ function updateSkyInfo(d: Date) {
   $("skyInfo").textContent = `${when}\n\n${bodies}\n\nアスペクト\n${asp || "なし"}`;
 }
 $("bSkyNow").onclick = () => { ST.balls.sky.skyMode = "now"; skyDirty = true; sync(); saveAll(); };
+
+// ---------- 日時計 ----------
+// 東京の太陽の位置。描くたびに計算すると重いので、1 秒ごとに計算し直す
+let sunAt = -1, sunNow: SunState | null = null;
+function sunFor(ms: number): SunState {
+  const sec = Math.floor(ms / 1000);
+  if (!sunNow || sec !== sunAt) {
+    sunNow = sunState(new Date(sec * 1000)); sunAt = sec;
+    if (A.ball === "sundial") $("dialInfo").textContent = sunText(new Date(sec * 1000), sunNow);
+  }
+  return sunNow;
+}
 
 // ---------- 多面体 ----------
 // 面の平面をテクスチャで渡す（1 行目 (法線, 距離)、2 行目 (辺の数, 内側に必要な辺の数, 色番号, 0)、
@@ -958,6 +974,14 @@ function drawScene(p: ScenePose, now: number, view?: { target: { fbo: WebGLFrame
         gl.uniform4fv(u.uTrailB, bs);
       }
     }
+    if (ballPat() === 11) {
+      // 日時計：太陽は地平座標のまま渡す（物体の座標軸 uBx/uBy/uBz が東・北・天頂。触れて回すと太陽も一緒に回り、影は正しいまま）
+      const s = sunFor(p.clock ?? Date.now()), z = s.enu[2];
+      gl.uniform3f(u.uSun, s.enu[0], s.enu[1], s.enu[2]);
+      const sm = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+      gl.uniform1f(u.uSunK, sm(-0.005, 0.03, z));
+      gl.uniform1f(u.uDialAmb, 0.12 + 0.18 * sm(-0.1, 0.1, z));   // 薄明から昼にかけて空が明るくなる
+    }
     if (ballPat() === 8) {
       if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);
@@ -1007,8 +1031,8 @@ function frame(now: number) {
       stepCompass(dt, devRate);
       ballHeading = compH;
     } else {
-      // 天球では小球の x 軸を東に固定する（地平座標にそろえる）。それ以外は端末の向きに遅れて追いつく
-      const goal = ballPat() === 5 ? 90 : devHeading;
+      // 天球と日時計では小球の x 軸を東に固定する（地平座標にそろえる）。それ以外は端末の向きに遅れて追いつく
+      const goal = ballPat() === 5 || ballPat() === 11 ? 90 : devHeading;
       const diff = wrap180(goal - ballHeading);
       ballHeading = (ballHeading + diff * (1 - Math.exp(-dt / Math.max(0.05, ball().followTau))) + 360) % 360;
     }
