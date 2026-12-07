@@ -37,7 +37,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
     "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights",
-    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLRef", "uTrailP", "uTrailB", "uTrailOn"]); }
+    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -178,7 +178,7 @@ const RANGES: [string, Scope, number, string][] = [
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
   ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"], ["compDamp", "ball", 2, ""],
-  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["trailSec", "ball", 1, "秒"],
+  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["plAmb", "ball", 2, ""], ["trailSec", "ball", 1, "秒"],
   ["vidSec", "app", -1, "秒"], ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
@@ -941,6 +941,7 @@ function drawScene(p: ScenePose, now: number, view?: { target: { fbo: WebGLFrame
       const P2 = [-rho * (f0.x * cp + s2.x * sp), -rho * (f0.y * cp + s2.y * sp), cz - rho * (f0.z * cp + s2.z * sp)];
       gl.uniform3fv(u.uPL, new Float32Array([...P1, ...P2]));
       gl.uniform1f(u.uPLPow, cb.plPow);
+      gl.uniform1f(u.uPLAmb, cb.plAmb);
       gl.uniform1f(u.uPLRef, rho - h);
       // 光の尾：今の角度から、進む向きと逆へ「公転の速さ × 尾の長さ（秒）」だけ（半周まで）の弧を TRAIL_N 本の線分に分ける
       const tr0 = cb.plSpd * Math.PI / 180 * cb.trailSec, tr = Math.sign(tr0) * Math.min(Math.abs(tr0), Math.PI);
