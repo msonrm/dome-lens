@@ -13,6 +13,7 @@ import { SNOW_GLSL } from "./snow";
 import { COMPASS_GLSL } from "./compass";
 import { TEAPOT_GLSL, TEAPOT_RENDER_GLSL, TEAPOT_SHADOW_GLSL } from "./teapot";
 import { MAX_EDGES, MAX_OUTLINE } from "./polyhedra";
+import { SIGN_GLSL, SIGN_RENDER_GLSL } from "./cube";
 
 export const SPHERE_FS = `#version 300 es
 precision highp float;
@@ -25,7 +26,7 @@ uniform float uR, uCz, uZb;
 uniform float uInnerR;
 uniform vec3 uBx, uBy, uBz;          // 小球の座標軸（端末座標）。uBz が重力と逆の「上」
 uniform float uLat, uLon;            // 模様の向き：上に来る緯度、経度（自転）
-uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット
+uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板）
 // 多面体：面の平面（外接球の半径 1 の多面体の座標。1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
 uniform highp sampler2D uPoly; uniform int uPolyN;
 uniform float uPolyAlpha;            // 面の不透明度（0 で辺だけ、1 で不透明）
@@ -276,6 +277,7 @@ float polyShadow(vec3 W, vec3 L){
 }
 
 ${TEAPOT_SHADOW_GLSL}
+${SIGN_GLSL}
 // 内壁の色（点 W、光 L）。視線が直接当たるときと、鏡面球に映るときの両方で使う
 // 金属線1組（経度 lon が一定の線を N 本）を内壁の色 col に重ねる。
 // side は経度が増える向きの接線。線の断面を円柱とみなして照りと暗い縁を付け、光と反対側に細い影を落とす
@@ -343,6 +345,13 @@ vec3 wallShade(vec3 W, vec3 L){
                                 lineMask(abs(latX), wx * 2.0)) * fx;
     wall = mix(vec3(0.90, 0.90, 0.86), vec3(0.30, 0.55, 0.52), max(ly, lx));
   }
+  // 深い所ほど暗く（光が届きにくい）
+  float depth = clamp((uZb - W.z) / uR, 0.0, 1.0);
+  vec3 col;
+  if (uBallPat == 10) {
+    // 立方体（看板）：2 つの点光源で照らし、影も光ごとに落とす。部屋の光は使わない
+    col = wall * (0.05 + cubeWallLight(W, n, L)) * mix(1.0, 0.7, depth);
+  } else {
   float lam = max(dot(n, L), 0.0);
   // 小球の影：内壁の点から光の方へ伸ばした線が小球をかすめる度合い（遠いほどぼかす）
   float t = dot(C - W, L);
@@ -354,9 +363,8 @@ vec3 wallShade(vec3 W, vec3 L){
     float soft = 0.25 + 0.07 * t;
     sh = (1.0 - smoothstep(uInnerR - soft, uInnerR + soft, d)) * uShadowK;
   }
-  // 深い所ほど暗く（光が届きにくい）
-  float depth = clamp((uZb - W.z) / uR, 0.0, 1.0);
-  vec3 col = wall * (0.14 + 0.86 * lam * (1.0 - 0.75 * sh)) * mix(1.0, 0.7, depth);
+  col = wall * (0.14 + 0.86 * lam * (1.0 - 0.75 * sh)) * mix(1.0, 0.7, depth);
+  }
   if (uWallPat == 4 || uWallPat == 5) {
     // 金属線：実物と同じく経線に沿って N 本の細い金属線を張る。
     // 縦は上下端（y 軸）を極、縦横では左右端（x 軸）を極とする線も重ねる
@@ -596,6 +604,7 @@ vec3 polyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
 
 ${SNOW_GLSL}
 ${TEAPOT_RENDER_GLSL}
+${SIGN_RENDER_GLSL}
 
 void main(){
   // 見立て：薄いガラスの殻の中が空気で満たされている。
@@ -611,6 +620,7 @@ void main(){
   if (uBallPat == 6) { o = vec4(polyRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 7) { o = vec4(snowRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 9) { o = vec4(teapotRender(ro, rd, L, V), 1.0); return; }
+  if (uBallPat == 10) { o = vec4(cubeRender(ro, rd, V), 1.0); return; }
 
   vec2 hb = hitSphere(ro, rd, C, uInnerR);
   if (hb.x > 0.0) {
