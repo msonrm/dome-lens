@@ -22,6 +22,7 @@ uniform float uCubeH;                  // 立方体の辺の半分（mm）
 uniform mediump sampler2DArray uCubeTex;   // 面の画像（層 0〜5：前・右・後・左・上・下）
 uniform vec3 uPL[2];                   // 点光源の位置（端末座標、mm）
 uniform float uPLPow;                  // 光の強さ
+uniform float uPLAmb;                  // 環境光（光が当たらない面・内壁の明るさ）
 uniform float uPLRef;                  // 光がいちばん近づいたときの、光から正面の面までの距離（mm）。ここで強さ 1 になるようにそろえる
 // 光の尾：光 i の尾の弧を分けた点（端末座標、mm。光の所から順に TRAIL_N + 1 点）と、尾を囲む球（中心, 半径）
 uniform vec3 uTrailP[${2 * (TRAIL_N + 1)}];
@@ -157,7 +158,7 @@ vec3 cubeScene(vec3 ro, vec3 rd, vec3 V, out float tHit){
   vec3 base = mix(vec3(0.95, 0.94, 0.92), tx.rgb, tx.a);   // 透明な所は白い地
   vec3 N = nl.x * uCubeX + nl.y * uCubeY + nl.z * uCubeZ;
   vec3 X = ro + rd * t.x;
-  vec3 dif = vec3(0.05), spc = vec3(0.0);
+  vec3 dif = vec3(uPLAmb), spc = vec3(0.0);
   for (int i = 0; i < 2; i++) {
     vec3 D = uPL[i] - X;
     float dl = length(D);

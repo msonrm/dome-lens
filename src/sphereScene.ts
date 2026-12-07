@@ -350,7 +350,7 @@ vec3 wallShade(vec3 W, vec3 L){
   vec3 col;
   if (uBallPat == 10) {
     // 立方体（看板）：2 つの点光源で照らし、影も光ごとに落とす。部屋の光は使わない
-    col = wall * (0.05 + cubeWallLight(W, n, L)) * mix(1.0, 0.7, depth);
+    col = wall * (uPLAmb + cubeWallLight(W, n, L)) * mix(1.0, 0.7, depth);
   } else {
   float lam = max(dot(n, L), 0.0);
   // 小球の影：内壁の点から光の方へ伸ばした線が小球をかすめる度合い（遠いほどぼかす）
