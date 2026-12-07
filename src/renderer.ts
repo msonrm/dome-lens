@@ -125,9 +125,12 @@ export class Renderer {
     this.canvas.width = Math.round(cssW * dpr); this.canvas.height = Math.round(cssH * dpr);
   }
 
-  draw(f: FrameUniforms, extra?: (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>) => void) {
+  /** target を渡すとその描画先（動画の書き出し用）へ、なければ画面へ描く */
+  draw(f: FrameUniforms, extra?: (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>) => void,
+       target?: { fbo: WebGLFramebuffer; w: number; h: number }) {
     const gl = this.gl, u = this.u;
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target?.fbo ?? null);
+    gl.viewport(0, 0, target?.w ?? this.canvas.width, target?.h ?? this.canvas.height);
     gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.prog);
     const g = geometry(f.optics);
