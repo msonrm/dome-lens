@@ -334,3 +334,53 @@ vec3 teapotRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
   return amb + uTeaCol * dif * 0.85 + spc * 0.5 + env * (0.04 + 0.25 * fr);
 }
 `;
+
+// 内壁に落とす影（sphereScene.ts の toPolyM の後に置く）。
+// 三角形で調べると重いので、胴・ふた・つまみ・注ぎ口・取っ手を単純な形で置き換えた距離場を、
+// 内壁の点から光の方へたどる。形からの距離をぼかしの幅で割った値のいちばん小さい所で影の濃さを決める
+export const TEAPOT_SHADOW_GLSL = `
+// だ円体のおおよその距離（中心 c、半径 r）
+float teaSdEll(vec3 p, vec3 c, vec3 r){
+  p -= c;
+  float k0 = length(p / r), k1 = length(p / (r * r));
+  return k0 * (k0 - 1.0) / k1;
+}
+// 置き換えた形までの距離（ティーポットの座標：外接球の半径 1、z が上、注ぎ口が +x）
+float teaProxy(vec3 p){
+  // 胴：だ円体を底と口の高さで切る
+  float d = max(teaSdEll(p, vec3(0.0, 0.0, -0.2), vec3(0.6, 0.6, 0.69)), max(-0.47 - p.z, p.z - 0.29));
+  d = min(d, teaSdEll(p, vec3(0.0, 0.0, 0.27), vec3(0.43, 0.43, 0.08)));    // ふた
+  d = min(d, teaSdEll(p, vec3(0.0, 0.0, 0.42), vec3(0.10, 0.10, 0.055)));   // つまみ
+  // 注ぎ口：根元から先へ細くなる管
+  vec3 a = vec3(0.52, 0.0, -0.13), ba = vec3(0.92, 0.0, 0.25) - a;
+  float h = clamp(dot(p - a, ba) / dot(ba, ba), 0.0, 1.0);
+  d = min(d, length(p - a - ba * h) - mix(0.11, 0.045, h));
+  // 取っ手：xz 面のだ円の輪（胴の外側の半分だけ）
+  vec2 e = vec2(p.x + 0.72, (p.z + 0.04) / 1.25);
+  float ring = length(vec2(length(e) - 0.2, p.y)) - 0.045;
+  d = min(d, max(ring, p.x + 0.58));
+  return d;
+}
+// 内壁の点 W に落ちる影の濃さ（0〜1）
+float teaShadow(vec3 W, vec3 L){
+  vec3 C = vec3(0.0, 0.0, uCz);
+  mat3 M = toPolyM();
+  float S = uInnerR;
+  vec3 q = M * (W - C) / S, d = M * L;
+  // 外接球（少し大きめ）に光線が入る範囲だけたどる
+  float b = dot(q, d), c = dot(q, q) - 1.1 * 1.1, disc = b * b - c;
+  if (disc <= 0.0) return 0.0;
+  float sq = sqrt(disc), t = max(-b - sq, 0.0), t1 = -b + sq;
+  if (t1 <= 0.0) return 0.0;
+  float res = 1.0;
+  for (int i = 0; i < 40; i++) {
+    float h = teaProxy(q + d * t);
+    float w = (0.25 + 0.07 * t * S) / S;           // その距離でのぼかしの幅（多面体の影と同じ）
+    res = min(res, h / w);
+    if (res < -1.0 || t > t1) break;
+    t += clamp(abs(h), 0.01, 0.15);
+  }
+  float a = uTeaMat == 2 ? 0.45 : uTeaMat == 3 ? 0.25 : 1.0;   // ガラスと透けるワイヤーフレームは薄く
+  return (1.0 - smoothstep(-1.0, 1.0, res)) * a;
+}
+`;
