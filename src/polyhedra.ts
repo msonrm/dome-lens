@@ -12,6 +12,9 @@ export interface Face {
   // 凸でない多面体（星型・複合）だけ：面の多角形の辺（面内の内向きの単位法線 e と e·p ≥ c が内側）。
   // 点が面の内側なのは、辺の内側になる数が need 以上のとき（凸多角形は全部、五芒星は 5 本中 4 本）
   edges?: { e: V; c: number }[]; need?: number;
+  // 凸でない多面体だけ：面の多角形の輪郭の頂点（順に結んだ折れ線。五芒星は先端と内側のかどの 10 点）。
+  // 影の縁をぼかすとき、輪郭までの本当の距離を測るのに使う
+  outline?: V[];
   color?: number;         // 塗り分けの番号（複合は成分、星型は向かい合う面の組）
 }
 export type PolyGroup = "正多面体" | "半正多面体" | "星型正多面体" | "複合多面体";
@@ -156,7 +159,22 @@ function polygonFace(n: V, d: number, verts: V[], step: number, color: number): 
     if (dotV(e, sub(c0, a)) < 0) e = scaleV(e, -1);   // 面の中心の側を内側に
     edges.push({ e, c: dotV(e, a) });
   }
-  return { n, d, sides: k, edges, need: step === 1 ? k : k - 1, color };
+  // 輪郭：凸ならそのまま。五芒星は隣り合う先端 A・B の間に、A から出る弦と B から出る弦の交点を入れる
+  let outline: V[] = ring;
+  if (step !== 1) {
+    const at = (i: number) => ring[((i % k) + k) % k];
+    const uv = (p: V) => [dotV(sub(p, c0), u), dotV(sub(p, c0), w)];
+    const back = (x: number, y: number): V => [c0[0] + u[0] * x + w[0] * y, c0[1] + u[1] * x + w[1] * y, c0[2] + u[2] * x + w[2] * y];
+    outline = [];
+    for (let j = 0; j < k; j++) {
+      const [ax, ay] = uv(at(j)), [a2x, a2y] = uv(at(j + step));
+      const [bx, by] = uv(at(j + 1)), [b2x, b2y] = uv(at(j + 1 - step));
+      const dax = a2x - ax, day = a2y - ay, dbx = b2x - bx, dby = b2y - by;
+      const s = ((bx - ax) * dby - (by - ay) * dbx) / (dax * dby - day * dbx);
+      outline.push(at(j), back(ax + dax * s, ay + day * s));
+    }
+  }
+  return { n, d, sides: k, edges, need: step === 1 ? k : k - 1, outline, color };
 }
 
 /** 複合多面体：凸な成分（頂点の組）の面を合わせ、外接球の半径を 1 にそろえる */
@@ -253,3 +271,5 @@ export function polyhedra(): Polyhedron[] {
 export const MAX_FACES = 92;
 /** 凸でない多面体の面の多角形の辺の数の上限 */
 export const MAX_EDGES = 5;
+/** 凸でない多面体の面の輪郭の頂点の数の上限（五芒星の 10 点） */
+export const MAX_OUTLINE = 10;

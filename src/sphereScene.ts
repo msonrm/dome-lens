@@ -12,6 +12,7 @@ import { CUBE_GLSL } from "./rd";
 import { SNOW_GLSL } from "./snow";
 import { COMPASS_GLSL } from "./compass";
 import { TEAPOT_GLSL, TEAPOT_RENDER_GLSL } from "./teapot";
+import { MAX_EDGES, MAX_OUTLINE } from "./polyhedra";
 
 export const SPHERE_FS = `#version 300 es
 precision highp float;
@@ -227,6 +228,21 @@ float polyCrease(vec3 p, int fi){
   return m;
 }
 
+// 面 fi の平面上の点 p から、面の多角形の輪郭までの距離（多面体の座標）
+float polyOutlineDist(vec3 p, int fi){
+  int n = int(texelFetch(uPoly, ivec2(fi, 1), 0).w + 0.5);
+  float m = 1e9;
+  vec3 a = texelFetch(uPoly, ivec2(fi, ${2 + MAX_EDGES} + n - 1), 0).xyz;
+  for (int j = 0; j < ${MAX_OUTLINE}; j++) {
+    if (j >= n) break;
+    vec3 b = texelFetch(uPoly, ivec2(fi, ${2 + MAX_EDGES} + j), 0).xyz;
+    vec3 ab = b - a;
+    float h = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+    m = min(m, length(p - a - ab * h));
+    a = b;
+  }
+  return m;
+}
 // 内壁の点 W に多面体が落とす影の濃さ（0〜1）。光線が多面体を外れた幅で縁をぼかす
 float polyShadow(vec3 W, vec3 L){
   vec3 C = vec3(0.0, 0.0, uCz);
@@ -242,7 +258,12 @@ float polyShadow(vec3 W, vec3 L){
       float t = (p.w - dot(p.xyz, q)) / dn;
       if (t <= 0.0) continue;
       float ed, soft = (0.25 + 0.07 * t * uInnerR) / uInnerR;
-      tr *= 1.0 - k * smoothstep(-soft, soft, faceInside(q + d * t, i, ed));
+      vec3 x = q + d * t;
+      float sd = faceInside(x, i, ed);
+      // 辺の直線のどれかがぼかしの幅より近いときだけ、輪郭（線分の折れ線）までの本当の距離を測る。
+      // 辺の直線までの距離そのままだと、星の先端の外へ辺の延長線に沿って筋が伸びる
+      if (ed < soft) sd = sign(sd) * polyOutlineDist(x, i);
+      tr *= 1.0 - k * smoothstep(-soft, soft, sd);
     }
     return 1.0 - tr;
   }

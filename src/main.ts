@@ -7,7 +7,7 @@ import { TiltSensor } from "./level";
 import { loadStore, saveStore, newDomeId, type Store, type DomeProfile, type BallType, type BallCommon, type TouchMode } from "./store";
 import { ReactionDiffusion, RD_PRESETS } from "./rd";
 import { computeSky, signText, ASPECTS, type Sky } from "./sky";
-import { polyhedra, MAX_FACES, MAX_EDGES } from "./polyhedra";
+import { polyhedra, MAX_FACES, MAX_EDGES, MAX_OUTLINE } from "./polyhedra";
 import { makeStarCube, eqAxesInDevice } from "./stars";
 import { makeCompassTextures } from "./compass";
 import { buildTeapot, TEA_TEX_W } from "./teapot";
@@ -282,7 +282,7 @@ $<HTMLSelectElement>("polyKind").innerHTML = POLYS.map((p, i) =>
 let polyTex: WebGLTexture | null = null;
 let starTex: WebGLTexture | null = null;
 let polyTexKind = -1;
-const POLY_ROWS = 2 + MAX_EDGES;
+const POLY_ROWS = 2 + MAX_EDGES + MAX_OUTLINE;   // 行：0 面の平面、1 辺の数など、2〜 辺、その後に輪郭の頂点
 function updatePolyTexture(gl: WebGL2RenderingContext): number {
   const k = Math.max(0, Math.min(POLYS.length - 1, ST.balls.poly.polyKind));
   const faces = POLYS[k].faces;
@@ -299,8 +299,9 @@ function updatePolyTexture(gl: WebGL2RenderingContext): number {
     const at = (row: number, i: number) => (row * MAX_FACES + i) * 4;
     faces.forEach((f, i) => {
       a.set([f.n[0], f.n[1], f.n[2], f.d], at(0, i));
-      a.set([f.sides, f.need ?? f.sides, f.color ?? 0, 0], at(1, i));
+      a.set([f.sides, f.need ?? f.sides, f.color ?? 0, f.outline?.length ?? 0], at(1, i));
       (f.edges ?? []).forEach((e, k) => a.set([e.e[0], e.e[1], e.e[2], e.c], at(2 + k, i)));
+      (f.outline ?? []).forEach((v, k) => a.set([v[0], v[1], v[2], 0], at(2 + MAX_EDGES + k, i)));
     });
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, MAX_FACES, POLY_ROWS, 0, gl.RGBA, gl.FLOAT, a);
