@@ -345,20 +345,29 @@ float teaSdEll(vec3 p, vec3 c, vec3 r){
   float k0 = length(p / r), k1 = length(p / (r * r));
   return k0 * (k0 - 1.0) / k1;
 }
+// なめらかな合併（k の幅でつなぎ目に丸みを付け、付属の部品が胴から離れて見えないようにする）
+float teaSmin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+// 点 p から、a から b へ太さが r1 から r2 へ変わる管までの距離
+float teaTube(vec3 p, vec3 a, vec3 b, float r1, float r2){
+  vec3 ba = b - a;
+  float h = clamp(dot(p - a, ba) / dot(ba, ba), 0.0, 1.0);
+  return length(p - a - ba * h) - mix(r1, r2, h);
+}
 // 置き換えた形までの距離（ティーポットの座標：外接球の半径 1、z が上、注ぎ口が +x）
 float teaProxy(vec3 p){
-  // 胴：だ円体を底と口の高さで切る
-  float d = max(teaSdEll(p, vec3(0.0, 0.0, -0.2), vec3(0.6, 0.6, 0.69)), max(-0.47 - p.z, p.z - 0.29));
-  d = min(d, teaSdEll(p, vec3(0.0, 0.0, 0.27), vec3(0.43, 0.43, 0.08)));    // ふた
-  d = min(d, teaSdEll(p, vec3(0.0, 0.0, 0.42), vec3(0.10, 0.10, 0.055)));   // つまみ
-  // 注ぎ口：根元から先へ細くなる管
-  vec3 a = vec3(0.52, 0.0, -0.13), ba = vec3(0.92, 0.0, 0.25) - a;
-  float h = clamp(dot(p - a, ba) / dot(ba, ba), 0.0, 1.0);
-  d = min(d, length(p - a - ba * h) - mix(0.11, 0.045, h));
-  // 取っ手：xz 面のだ円の輪（胴の外側の半分だけ）
-  vec2 e = vec2(p.x + 0.72, (p.z + 0.04) / 1.25);
-  float ring = length(vec2(length(e) - 0.2, p.y)) - 0.045;
-  d = min(d, max(ring, p.x + 0.58));
+  // 胴：いちばん太い高さ（z = −0.2）より下は低いだ円体にして、底へ向かって絞る。底と口の高さで切る
+  vec3 rb = p.z < -0.2 ? vec3(0.6, 0.6, 0.45) : vec3(0.6, 0.6, 0.69);
+  float d = max(teaSdEll(p, vec3(0.0, 0.0, -0.2), rb), max(-0.47 - p.z, p.z - 0.29));
+  d = min(d, teaSdEll(p, vec3(0.0, 0.0, 0.27), vec3(0.43, 0.43, 0.08)));             // ふた
+  d = teaSmin(d, teaSdEll(p, vec3(0.0, 0.0, 0.41), vec3(0.10, 0.10, 0.07)), 0.06);   // つまみ
+  // 注ぎ口：胴の中の根元から立ち上がり、先は寝かせる。先へ細くなる
+  float sp = min(teaTube(p, vec3(0.50, 0.0, -0.12), vec3(0.76, 0.0, 0.17), 0.10, 0.06),
+                 teaTube(p, vec3(0.76, 0.0, 0.17), vec3(0.95, 0.0, 0.26), 0.06, 0.04));
+  d = teaSmin(d, sp, 0.08);
+  // 取っ手：xz 面のだ円の輪。内側の半分は胴に埋まる
+  vec2 e = vec2((p.x + 0.70) / 0.22, (p.z + 0.03) / 0.25);
+  float ring = length(vec2((length(e) - 1.0) * 0.23, p.y)) - 0.045;
+  d = teaSmin(d, ring, 0.08);
   return d;
 }
 // 内壁の点 W に落ちる影の濃さ（0〜1）
@@ -375,7 +384,7 @@ float teaShadow(vec3 W, vec3 L){
   float res = 1.0;
   for (int i = 0; i < 40; i++) {
     float h = teaProxy(q + d * t);
-    float w = (0.25 + 0.07 * t * S) / S;           // その距離でのぼかしの幅（多面体の影と同じ）
+    float w = (0.2 + 0.04 * t * S) / S;            // その距離でのぼかしの幅（多面体の影より狭め。取っ手や注ぎ口のつけ根が薄れて離れて見えないよう）
     res = min(res, h / w);
     if (res < -1.0 || t > t1) break;
     t += clamp(abs(h), 0.01, 0.15);
