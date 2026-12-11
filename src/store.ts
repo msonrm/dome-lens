@@ -33,7 +33,7 @@ export interface DomeProfile extends OpticsParams {
   wireGain: number;       // 回す強さ
 }
 
-export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass" | "teapot" | "cube" | "sundial";
+export type BallType = "pattern" | "rd" | "mirror" | "sky" | "poly" | "snow" | "compass" | "teapot" | "cube";
 /** 触れたときの動き：揺れて戻る／回ったまま／回って方位に戻る（天球・球形コンパス）／雪が舞う（スノードーム）／なし */
 export type TouchMode = "wobble" | "spin" | "sky" | "stir" | "none";
 
@@ -72,9 +72,7 @@ export interface TeapotBall extends BallCommon, CamSettings { teaMat: number; te
  * 光の軌道の半径（外殻の半径に対する比）、光の強さ、環境光、光の尾の長さ（秒。光がその時間に進む分だけ尾を引く。0 で尾なし）。大きさ（ratio）は外接球の半径の比、自転は spd
  */
 export interface CubeBall extends BallCommon { cubeTilt: number; plSpd: number; plRad: number; plPow: number; plAmb: number; trailSec: number }
-/** 日時計（ナリヴァラヤ・ヤントラ、東京に置く）：種類ごとの設定は共通のものだけ（照らすのは今の太陽） */
-export type SundialBall = BallCommon;
-export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall; cube: CubeBall; sundial: SundialBall }
+export interface Balls { pattern: PatternBall; rd: RdBall; mirror: MirrorBall; sky: SkyBall; poly: PolyBall; snow: SnowBall; compass: CompassBall; teapot: TeapotBall; cube: CubeBall }
 
 export interface Store { app: AppSettings; domes: DomeProfile[]; balls: Balls }
 
@@ -104,7 +102,6 @@ function defaults(): Store {
       compass: { ...common({ ratio: 0.75, spd: 0, touch: "sky", wallPat: 0 }), compDamp: 0.25 },
       teapot: { ...common({ ratio: 0.85, lat: 50, spd: 8, wallPat: 1 }), teaMat: 0, teaColor: 0, teaLights: 1, teaCam: false, camX: 0, camY: 50, fxRatio: 0.57, flipX: false },
       cube: { ...common({ ratio: 0.7, spd: 12, wallPat: 0 }), cubeTilt: 0, plSpd: 36, plRad: 0.9, plPow: 1, plAmb: 0.18, trailSec: 1 },
-      sundial: common({ ratio: 0.85, spd: 0, wallPat: 0 }),
     },
   };
 }
