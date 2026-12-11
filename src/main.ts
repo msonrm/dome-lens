@@ -38,7 +38,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
     "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights",
-    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn", "uTesV"]); }
+    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn", "uTesV", "uTesAlpha"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -179,7 +179,7 @@ const RANGES: [string, Scope, number, string][] = [
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
   ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"], ["compDamp", "ball", 2, ""],
-  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["plAmb", "ball", 2, ""], ["trailSec", "ball", 1, "秒"], ["w4Spd", "ball", -1, "°/s"],
+  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["plAmb", "ball", 2, ""], ["trailSec", "ball", 1, "秒"], ["w4Spd", "ball", -1, "°/s"], ["tesAlpha", "ball", 2, ""],
   ["vidSec", "app", -1, "秒"], ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
@@ -964,7 +964,10 @@ function drawScene(p: ScenePose, now: number, view?: { target: { fbo: WebGLFrame
         gl.uniform4fv(u.uTrailB, bs);
       }
     }
-    if (ballPat() === 11) gl.uniform3fv(u.uTesV, tesseractVerts(plLon));   // 4 次元で回して透視投影した頂点
+    if (ballPat() === 11) {
+      gl.uniform3fv(u.uTesV, tesseractVerts(plLon));   // 4 次元で回して透視投影した頂点
+      gl.uniform1f(u.uTesAlpha, ST.balls.tesseract.tesAlpha);
+    }
     if (ballPat() === 8) {
       if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);

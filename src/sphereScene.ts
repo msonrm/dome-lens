@@ -625,7 +625,7 @@ void main(){
   if (uBallPat == 7) { o = vec4(snowRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 9) { o = vec4(teapotRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 10) { o = vec4(cubeRender(ro, rd, V), 1.0); return; }
-  if (uBallPat == 11) { o = vec4(tesRender(ro, rd, L, V), 1.0); return; }
+  if (uBallPat == 11) { o = vec4(tesRender(ro, rd, L), 1.0); return; }
 
   vec2 hb = hitSphere(ro, rd, C, uInnerR);
   if (hb.x > 0.0) {
