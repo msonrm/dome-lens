@@ -12,6 +12,7 @@ import { makeStarCube, eqAxesInDevice } from "./stars";
 import { makeCompassTextures } from "./compass";
 import { buildTeapot, TEA_TEX_W } from "./teapot";
 import { CubeFaces, CUBE_FACES, TRAIL_N, squareImage, saveFace, loadFaces } from "./cube";
+import { tesseractVerts } from "./tesseract";
 import { SnowGlobe, SNOW_BINS, SNOW_FBINS, SNOW_LIST_W, SNOW_LIST_H, type V3 } from "./snow";
 import { WireInput, rotateAbout, rotateByVec } from "./wires";
 import type { Mp4Writer } from "./videoExport";
@@ -24,8 +25,8 @@ const ST: Store = loadStore();
 const A = ST.app;
 let dome: DomeProfile = ST.domes.find(d => d.id === A.domeId)!;
 const ball = (): BallCommon => ST.balls[A.ball];
-/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板） */
-const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8, teapot: 9, cube: 10 })[A.ball];
+/** シェーダの模様の番号：0〜2 模様の球、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板）、11 超立方体 */
+const ballPat = () => ({ pattern: ST.balls.pattern.pat, rd: 3, mirror: 4, sky: 5, poly: 6, snow: 7, compass: 8, teapot: 9, cube: 10, tesseract: 11 })[A.ball];
 let saveTimer = 0;
 const saveAll = () => { clearTimeout(saveTimer); saveTimer = window.setTimeout(() => saveStore(ST), 200); };
 
@@ -37,7 +38,7 @@ try { renderer = new Renderer(canvas, SPHERE_FS, ["uInnerR", "uBx", "uBy", "uBz"
     "uBodyDir", "uBodyCol", "uBodySize", "uAspA", "uAspB", "uAspC", "uAspN", "uEc0", "uEc90", "uEcN", "uNcp", "uShadowK", "uBelowDark", "uWireN",
     "uPoly", "uPolyN", "uPolyAlpha", "uPolyColor", "uPolyGen",
     "uStars", "uEqX", "uEqY", "uEqZ", "uStarLines", "uSnowP", "uSnowCell", "uSnowE1", "uSnowE2", "uSnowEV", "uSnowS", "uSnowSCell", "uTime", "uCompBand", "uCompCap", "uTeaNode", "uTeaTri", "uTeaNodeN", "uTeaMat", "uTeaCol", "uTeaLights",
-    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn"]); }
+    "uCubeX", "uCubeY", "uCubeZ", "uCubeH", "uCubeTex", "uPL", "uPLPow", "uPLAmb", "uPLRef", "uTrailP", "uTrailB", "uTrailOn", "uTesV"]); }
 catch (e) { hint.textContent = "WebGL2 が使えないため表示できません。"; throw e; }
 
 let W = 0, H = 0;
@@ -178,7 +179,7 @@ const RANGES: [string, Scope, number, string][] = [
   ["polyAlpha", "ball", 2, ""], ["spread", "ball", 2, "×"], ["camSat", "ball", 2, ""], ["belowDark", "ball", 2, ""],
   ["rdSteps", "ball", -1, "/フレーム"], ["rdFA", "ball", 4, ""], ["rdKA", "ball", 4, ""], ["rdFB", "ball", 4, ""], ["rdKB", "ball", 4, ""],
   ["rdAxisTilt", "ball", -1, "°"], ["rdBlend", "ball", 2, ""], ["snowFall", "ball", 2, ""], ["snowEvery", "ball", -1, "秒"], ["compDamp", "ball", 2, ""],
-  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["plAmb", "ball", 2, ""], ["trailSec", "ball", 1, "秒"],
+  ["cubeTilt", "ball", -1, "°"], ["plSpd", "ball", -1, "°/s"], ["plRad", "ball", 2, "×"], ["plPow", "ball", 2, "×"], ["plAmb", "ball", 2, ""], ["trailSec", "ball", 1, "秒"], ["w4Spd", "ball", -1, "°/s"],
   ["vidSec", "app", -1, "秒"], ["lightElev", "app", -1, "°"], ["lightAz", "app", -1, "°"], ["lightBearing", "app", -1, "°"], ["D", "app", -1, "mm"],
 ];
 // 選択：id（＝設定のキー）、範囲、数値か
@@ -197,6 +198,7 @@ const TOUCH_OPTS: Record<BallType, [TouchMode, string][]> = {
   compass: [["sky", "回って北に戻る"], ["none", "動かない"]],
   teapot: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
   cube: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
+  tesseract: [["wobble", "揺れて戻る"], ["spin", "回ったまま"], ["none", "動かない"]],
 };
 // カメラの画角（長辺、度）⇔ 焦点距離の比（焦点距離 ÷ 映像の長辺）
 const fovToRatio = (deg: number) => 0.5 / Math.tan(deg * Math.PI / 360);
@@ -675,8 +677,9 @@ const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
  * 自転する物体は速さが 0 でなければ 1 周。立方体は自転と光の公転の周期の最小公倍数（60 秒以内のとき。速さは整数 度/秒）
  */
 function vidLoop(): { frames: number; turns: number; plTurns: number } | null {
-  if (A.ball === "cube") {
-    const a = Math.round(ST.balls.cube.spd), b = Math.round(ST.balls.cube.plSpd);
+  if (A.ball === "cube" || A.ball === "tesseract") {
+    // 2 つ目の動き：立方体は光の公転、超立方体は 4 次元の回転
+    const a = Math.round(ball().spd), b = Math.round(A.ball === "cube" ? ST.balls.cube.plSpd : ST.balls.tesseract.w4Spd);
     if (a === 0 && b === 0) return null;
     const g = gcd(Math.abs(a), Math.abs(b)), T = 360 / g;
     if (T > 60) return null;
@@ -690,9 +693,12 @@ function vidLoop(): { frames: number; turns: number; plTurns: number } | null {
 const vidFrames = () => vidLoop()?.frames ?? Math.max(1, Math.round(A.vidSec * VID_FPS));
 function updateVidInfo() {
   const n = vidSide(), lp = vidLoop(), f = vidFrames(), sec = (f / VID_FPS).toFixed(1);
-  const what = A.ball === "cube" && lp ? `立方体 ${Math.abs(lp.turns)} 回転・光 ${Math.abs(lp.plTurns)} 周の` : "1 周";
+  const what = A.ball === "cube" && lp ? `立方体 ${Math.abs(lp.turns)} 回転・光 ${Math.abs(lp.plTurns)} 周の`
+    : A.ball === "tesseract" && lp ? `3 次元で ${Math.abs(lp.turns)} 回転・4 次元で ${Math.abs(lp.plTurns)} 回転の` : "1 周";
   vidInfo.textContent = lp
     ? `${n}×${n}・${VID_FPS}fps・${what} ${sec} 秒（${f} コマ）。最後のコマの次が最初のコマにつながるので、ループ再生しても継ぎ目は出ません。`
+    : A.ball === "tesseract"
+      ? `${n}×${n}・${VID_FPS}fps・${sec} 秒（${f} コマ）。3 次元と 4 次元の回転の周期がそろうまで 60 秒を超えるので、長さを指定して書き出します（速さを 6 や 12 の倍数などにするとループになります）。`
     : A.ball === "cube"
       ? `${n}×${n}・${VID_FPS}fps・${sec} 秒（${f} コマ）。自転と光の公転の周期がそろうまで 60 秒を超えるので、長さを指定して書き出します（速さを 6 や 12 の倍数などにするとループになります）。`
       : `${n}×${n}・${VID_FPS}fps・${sec} 秒（${f} コマ）。この物体はループにならないので、長さを指定して書き出します。`;
@@ -715,7 +721,7 @@ async function exportVideo() {
   const pose: ScenePose = { ...p0, toDev: v => ({ x: v.x * X.x + v.y * Y.x + v.z * Z.x, y: v.x * X.y + v.y * Y.y + v.z * Z.y, z: v.x * X.z + v.y * Y.z + v.z * Z.z }), clock: Date.now() };
   const lon0 = lon, pl0 = plLon;
   const dLon = lp ? lp.turns * 2 * Math.PI / frames : ball().spd * Math.PI / 180 / VID_FPS;
-  const dPl = lp ? lp.plTurns * 2 * Math.PI / frames : ST.balls.cube.plSpd * Math.PI / 180 / VID_FPS;
+  const dPl = lp ? lp.plTurns * 2 * Math.PI / frames : (A.ball === "tesseract" ? ST.balls.tesseract.w4Spd : ST.balls.cube.plSpd) * Math.PI / 180 / VID_FPS;
   // チューリングパターンは画面で見ている速さに近づける（画面は 1 描画ごとに rdSteps 回計算している）
   const rdMul = Math.max(1, (fps || 60) / VID_FPS);
   exporting = true; exportCancel = false;
@@ -770,7 +776,7 @@ bVidCancel.onclick = () => { exportCancel = true; };
 
 const LON0 = 139.7 * Math.PI / 180;
 let lon = LON0, prev = performance.now(), hudAt = 0;
-let plLon = 0;   // 立方体（看板）の点光源の公転の角度
+let plLon = 0;   // 立方体（看板）の点光源の公転の角度、超立方体の 4 次元の回転の角度
 
 // ---------- 場面を進めて描く（画面の表示と動画の書き出しで共用） ----------
 /** 1 コマの物体の向きと光。書き出しでは録画を始めたときの値に固定する */
@@ -958,6 +964,7 @@ function drawScene(p: ScenePose, now: number, view?: { target: { fbo: WebGLFrame
         gl.uniform4fv(u.uTrailB, bs);
       }
     }
+    if (ballPat() === 11) gl.uniform3fv(u.uTesV, tesseractVerts(plLon));   // 4 次元で回して透視投影した頂点
     if (ballPat() === 8) {
       if (!compTex) compTex = makeCompassTextures(gl, 9, 10);
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, compTex.band);
@@ -983,6 +990,7 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - prev) / 1000); prev = now;
   lon += ball().spd * Math.PI / 180 * dt;
   if (A.ball === "cube") plLon += ST.balls.cube.plSpd * Math.PI / 180 * dt;
+  if (A.ball === "tesseract") plLon += ST.balls.tesseract.w4Spd * Math.PI / 180 * dt;
   frames++;
   if (now - fpsAt > 1000) { fps = frames * 1000 / (now - fpsAt); frames = 0; fpsAt = now; }
 

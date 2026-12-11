@@ -14,6 +14,7 @@ import { COMPASS_GLSL } from "./compass";
 import { TEAPOT_GLSL, TEAPOT_RENDER_GLSL, TEAPOT_SHADOW_GLSL } from "./teapot";
 import { MAX_EDGES, MAX_OUTLINE } from "./polyhedra";
 import { SIGN_GLSL, SIGN_RENDER_GLSL } from "./cube";
+import { TESSERACT_GLSL, TESSERACT_RENDER_GLSL } from "./tesseract";
 
 export const SPHERE_FS = `#version 300 es
 precision highp float;
@@ -26,7 +27,7 @@ uniform float uR, uCz, uZb;
 uniform float uInnerR;
 uniform vec3 uBx, uBy, uBz;          // 小球の座標軸（端末座標）。uBz が重力と逆の「上」
 uniform float uLat, uLon;            // 模様の向き：上に来る緯度、経度（自転）
-uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板）
+uniform int uBallPat;                // 0 経緯線、1 チェッカー、2 無地（陶器）、3 チューリングパターン、4 鏡面球、5 天球、6 多面体、7 スノードーム、8 球形コンパス、9 ティーポット、10 立方体（看板）、11 超立方体
 // 多面体：面の平面（外接球の半径 1 の多面体の座標。1 行目 (法線, 距離)、2 行目 (辺の数, 0, 0, 0)）
 uniform highp sampler2D uPoly; uniform int uPolyN;
 uniform float uPolyAlpha;            // 面の不透明度（0 で辺だけ、1 で不透明）
@@ -278,6 +279,7 @@ float polyShadow(vec3 W, vec3 L){
 
 ${TEAPOT_SHADOW_GLSL}
 ${SIGN_GLSL}
+${TESSERACT_GLSL}
 // 内壁の色（点 W、光 L）。視線が直接当たるときと、鏡面球に映るときの両方で使う
 // 金属線1組（経度 lon が一定の線を N 本）を内壁の色 col に重ねる。
 // side は経度が増える向きの接線。線の断面を円柱とみなして照りと暗い縁を付け、光と反対側に細い影を落とす
@@ -358,6 +360,7 @@ vec3 wallShade(vec3 W, vec3 L){
   float sh = 0.0;
   if (uBallPat == 6) sh = polyShadow(W, L) * uShadowK;
   else if (uBallPat == 9) sh = teaShadow(W, L) * uShadowK;
+  else if (uBallPat == 11) sh = tesShadow(W, L) * uShadowK;
   else if (t > 0.0) {
     float d = length(W + L * t - C);
     float soft = 0.25 + 0.07 * t;
@@ -605,6 +608,7 @@ vec3 polyRender(vec3 ro, vec3 rd, vec3 L, vec3 V){
 ${SNOW_GLSL}
 ${TEAPOT_RENDER_GLSL}
 ${SIGN_RENDER_GLSL}
+${TESSERACT_RENDER_GLSL}
 
 void main(){
   // 見立て：薄いガラスの殻の中が空気で満たされている。
@@ -621,6 +625,7 @@ void main(){
   if (uBallPat == 7) { o = vec4(snowRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 9) { o = vec4(teapotRender(ro, rd, L, V), 1.0); return; }
   if (uBallPat == 10) { o = vec4(cubeRender(ro, rd, V), 1.0); return; }
+  if (uBallPat == 11) { o = vec4(tesRender(ro, rd, L, V), 1.0); return; }
 
   vec2 hb = hitSphere(ro, rd, C, uInnerR);
   if (hb.x > 0.0) {
